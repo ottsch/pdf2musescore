@@ -113,7 +113,7 @@ def test_landing_page_html_seo_assets_and_constraints() -> None:
 
     assert len(by_name.get("description", "")) >= 50
     assert "index" in by_name.get("robots", "") and "follow" in by_name.get("robots", "")
-    assert by_name.get("author") == "Tomer Mayost"
+    assert by_name.get("author") == "Tomer Mayost (תומר מיוסט)"
     assert by_name.get("theme-color") == "#0f172a"
     assert by_name.get("twitter:card") == "summary_large_image"
     assert len(by_name.get("twitter:image:alt", "")) >= 20
@@ -137,6 +137,10 @@ def test_landing_page_html_seo_assets_and_constraints() -> None:
     assert ld["offers"]["price"] == "0"
     assert ld["installUrl"] == "https://apps.microsoft.com/detail/9N6NCBWM3BHT"
     assert ld["downloadUrl"] == "https://github.com/tomermayost/pdf2musescore/releases/latest"
+    assert ld["author"]["name"] == "Tomer Mayost"
+    assert ld["author"]["alternateName"] == ["תומר מיוסט"]
+    assert ld["author"]["url"] == "https://tomermayost.github.io/portfolio/"
+    assert "https://tomermayost.github.io/portfolio/" in parser.anchors
 
     faq = jsonld_by_type["FAQPage"]
     assert len(faq["mainEntity"]) == 7
