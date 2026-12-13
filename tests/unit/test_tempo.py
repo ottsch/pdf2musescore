@@ -59,6 +59,13 @@ from pdf2musescore.tempo import (
         ("P Andante appassionato = 76", "Andante appassionato", 76, "quarter", False),
         ("N A Tempo (in 2)", "A Tempo (in 2)", None, "quarter", False),
         ("Poco meno mosso ₀ d=72", "Poco meno mosso", 72, "quarter", False),
+        ("Sostenuto.", "Sostenuto", None, "quarter", False),
+        ("Piu animato.", "Piu animato", None, "quarter", False),
+        ("Più animato", "Più animato", None, "quarter", False),
+        ("Poco più animato", "Poco più animato", None, "quarter", False),
+        ("Animato", "Animato", None, "quarter", False),
+        ("Andante appassionato", "Andante appassionato", None, "quarter", False),
+        ("Allegro scherzando", "Allegro scherzando", None, "quarter", False),
     ],
 )
 def test_parse_tempo_text_valid(raw, exp_text, exp_bpm, exp_unit, exp_dot):
@@ -311,6 +318,12 @@ def test_extract_tempo_markings_in_band_and_map_to_measures():
         ("Poco Rit...", [("poco rit.", 0, 11)]),
         ("rit._", [("rit.", 0, 4)]),
         ("rit. _ _", [("rit.", 0, 4)]),
+        ("espr.", [("espr.", 0, 5)]),
+        ("espr:", [("espr.", 0, 4)]),
+        ("poco espr.", [("poco espr.", 0, 10)]),
+        ("appassionato", [("appassionato", 0, 12)]),
+        ("molto appassionato", [("molto appassionato", 0, 18)]),
+        ("scherzando", [("scherzando", 0, 10)]),
     ],
 )
 def test_parse_expression_tokens_valid(raw, exp):
@@ -330,6 +343,7 @@ def test_parse_expression_tokens_valid(raw, exp):
         "spirit.",
         "guitar",
         "dolce_foo",
+        "esprit",
     ],
 )
 def test_parse_expression_tokens_rejects_non_expressions(raw):
@@ -369,6 +383,43 @@ def test_parse_band_line_spans_mixed_and_compound():
     assert [(t.text, t.bpm, t.kind) for t, _, _ in parse_band_line_spans("Andante cantabile")] == [
         ("Andante cantabile", None, MarkingKind.TEMPO),
     ]
+    assert [(t.text, t.bpm, t.kind) for t, _, _ in parse_band_line_spans("Andante appassionato")] == [
+        ("Andante appassionato", None, MarkingKind.TEMPO),
+    ]
+    assert [(t.text, t.bpm, t.kind) for t, _, _ in parse_band_line_spans("P Andante appassionato = 76")] == [
+        ("Andante appassionato", 76, MarkingKind.TEMPO),
+    ]
+    assert [(t.text, t.bpm, t.kind) for t, _, _ in parse_band_line_spans("Allegro scherzando")] == [
+        ("Allegro scherzando", None, MarkingKind.TEMPO),
+    ]
+
+    # Issue #61 tempo headwords and expression spans
+    for raw_tempo, exp_tempo in [
+        ("Sostenuto.", "Sostenuto"),
+        ("Piu animato.", "Piu animato"),
+        ("Più animato", "Più animato"),
+        ("Poco più animato", "Poco più animato"),
+        ("Animato", "Animato"),
+    ]:
+        parsed = parse_tempo_text(raw_tempo)
+        assert parsed == TempoMarking(text=exp_tempo, bpm=None, raw_ocr=raw_tempo)
+        spans = parse_band_line_spans(raw_tempo)
+        assert len(spans) == 1
+        assert spans[0][0] == TempoMarking(text=exp_tempo, bpm=None, raw_ocr=raw_tempo)
+
+    for raw_expr, exp_expr in [
+        ("espr.", "espr."),
+        ("espr:", "espr."),
+        ("poco espr.", "poco espr."),
+        ("appassionato", "appassionato"),
+        ("molto appassionato", "molto appassionato"),
+        ("scherzando", "scherzando"),
+    ]:
+        assert [(t.text, t.bpm, t.kind) for t, _, _ in parse_band_line_spans(raw_expr)] == [
+            (exp_expr, None, MarkingKind.EXPRESSION),
+        ]
+
+    assert parse_band_line_spans("esprit") == []
     # Mixed garbage is still rejected; include_expressions=False keeps only TEMPO
     assert parse_band_line_spans("dolce in the band part") == []
     assert parse_band_line_spans("Copyright 2005 rit.") == []

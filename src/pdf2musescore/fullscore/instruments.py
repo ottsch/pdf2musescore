@@ -89,7 +89,16 @@ def clean_instrument_label(raw: str) -> str:
 
 def abbreviate_instrument_name(full_name: str) -> str:
     """Convert a full instrument label into a compact MusicXML <part-abbreviation>."""
-    return abbreviate_label(full_name)
+    raw_abbr = abbreviate_label(full_name)
+    norm_abbr = re.sub(r"\.{2,}", ".", raw_abbr)
+    if norm_abbr != raw_abbr:
+        log.debug(
+            "Normalized consecutive periods in instrument abbreviation: %r -> %r (source=%r)",
+            raw_abbr,
+            norm_abbr,
+            full_name,
+        )
+    return norm_abbr
 
 
 def expand_abbreviated_name(label: str) -> str:

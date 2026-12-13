@@ -1323,3 +1323,21 @@ def test_apply_clef_override_prunes_emptied_m1_attributes_and_inserts_before_tra
     assert attr_tags == ["divisions", "clef", "transpose"]
     assert r_tr.findtext("./part/measure/attributes/clef/sign") == "G"
     assert r_tr.findtext("./part/measure/attributes/clef/line") == "2"
+
+
+def test_instrument_abbreviation_collapses_double_periods():
+    sp_auto = ET.fromstring('<score-part id="P1"><part-name>Part 1</part-name></score-part>')
+    set_score_part_instrument(sp_auto, "VIOLINE.")
+    assert sp_auto.findtext("part-abbreviation") == "Vln."
+    assert ".." not in (sp_auto.findtext("part-abbreviation") or "")
+
+    sp_explicit = ET.fromstring('<score-part id="P1"><part-name>Part 1</part-name></score-part>')
+    set_score_part_instrument(sp_explicit, "VIOLINE.", abbreviation="Vln..")
+    assert sp_explicit.findtext("part-abbreviation") == "Vln."
+    assert ".." not in (sp_explicit.findtext("part-abbreviation") or "")
+
+    root = score(n_measures=1, parts=1)
+    apply_instrument_override(root, "VIOLINE.")
+    part_abbr = root.findtext("./part-list/score-part/part-abbreviation")
+    assert part_abbr == "Vln."
+    assert ".." not in (part_abbr or "")

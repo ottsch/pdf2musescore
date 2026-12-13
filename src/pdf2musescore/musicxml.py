@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import logging
 import math
+import re
 import zipfile
 import xml.etree.ElementTree as ET
 from fractions import Fraction
@@ -878,14 +879,16 @@ def set_score_part_instrument(
     section_strings: bool = False,
 ) -> tuple[InstrumentPlaybackProfile, bool]:
     """Write consistent ``<part-name>``, ``<part-abbreviation>``, ``<score-instrument>``, and ``<midi-instrument>``."""
-    from .fullscore.instruments import InstrumentPlaybackProfile
+    from .fullscore.instruments import InstrumentPlaybackProfile, abbreviate_instrument_name
 
     inst = instrument_name.strip()
+    raw_abbr = abbreviation.strip() if abbreviation and abbreviation.strip() else abbreviate_instrument_name(inst)
+    eff_abbr = re.sub(r"\.{2,}", ".", raw_abbr)
     resolved = resolve_instrument(
         inst,
         clef=clef,
         section_strings=section_strings,
-        abbreviation=abbreviation,
+        abbreviation=eff_abbr or None,
     )
     apply_to_score_part(
         score_part,

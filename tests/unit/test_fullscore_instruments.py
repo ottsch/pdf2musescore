@@ -61,6 +61,11 @@ def test_clean_instrument_label(raw, expected):
         ("Timpani", "Timp."),
         ("Percussion 1", "Perc. 1"),
         ("Snare Drum", "S.D."),
+        ("VIOLINE.", "Vln."),
+        ("Violoncello.", "Vc."),
+        ("VIOLIN.", "Vln."),
+        ("Flauto I.", "Fl. I."),
+        ("Ob. 1.", "Ob. 1."),
     ],
 )
 def test_abbreviate_instrument_name(full_name, expected_abbr):

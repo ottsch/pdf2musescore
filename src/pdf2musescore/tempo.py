@@ -60,10 +60,10 @@ _UNIT_FACTORS: dict[str, float] = {
 
 _TEMPO_HEADWORDS_PAT = (
     r"tempo\s+di\s+(?:menuetto|minuetto|valse|waltz|marcia|march|\w+)|"
-    r"(?:(?:poco|molto|sempre)\s+)?(?:meno|pi[uù])\s+mosso|"
+    r"(?:(?:poco|molto|sempre)\s+)?(?:meno|pi[uù])\s+(?:mosso|animato)|"
     r"alla\s+marcia|a\s+tempo|"
     r"prestissimo|larghetto|adagietto|andantino|allegretto|moderately|"
-    r"moderato|maestoso|brightly|quickly|allegro|andante|adagio|"
+    r"moderato|maestoso|sostenuto|animato|brightly|quickly|allegro|andante|adagio|"
     r"vivace|presto|slowly|lively|freely|grave|largo|lento|vivo|fast"
 )
 
@@ -99,8 +99,8 @@ _EXPR_TERMS_PAT = (
     r"rallentando|rall\.{1,3}|"
     r"accelerando|accel\.{1,3}|"
     r"a\s+tempo|"
-    r"espressivo|espress\.{1,3}|"
-    r"cantabile|dolce|stringendo|"
+    r"espressivo|espress\.{1,3}|espr(?:\.{1,3})?|"
+    r"cantabile|dolce|appassionato|scherzando|stringendo|"
     r"allargando|allarg\.{1,3}|"
     r"calando|morendo|rubato|subito"
 )
@@ -140,6 +140,10 @@ _EXPR_CANONICAL_TERMS: dict[str, str] = {
     "accel.": "accel.",
     "accel..": "accel.",
     "accel...": "accel.",
+    "espr": "espr.",
+    "espr.": "espr.",
+    "espr..": "espr.",
+    "espr...": "espr.",
     "espress": "espress.",
     "espress.": "espress.",
     "espress..": "espress.",

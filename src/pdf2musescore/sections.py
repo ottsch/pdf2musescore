@@ -36,7 +36,7 @@ _NON_TITLE_CUE_RE = re.compile(
     r"alleluia|amen|"
     r"(?:1st|2nd|first|second)\s+time\s+only|"
     r"dim\.?|cresc\.?|decresc\.?|rall\.?(?:\s+al\s+fine)?|rit\.?(?:\s+al\s+fine)?|"
-    r"accel\.?|espr\.?|espress\.?|espressivo|cantabile|dolce|maestoso|"
+    r"accel\.?|espr\.?|espress\.?|espressivo|cantabile|dolce|appassionato|scherzando|maestoso|"
     r"legato|staccato|marcato|poco\s+a\s+poco|a\s+tempo|subito|"
     r"(?:sempre\s+|poc{1,2}o\s+)?(?:pizzicato|pizz\.{0,3}|ar[cç]o\.?)"
     r")[\.\!\:\;]*$",
