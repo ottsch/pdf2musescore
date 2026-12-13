@@ -219,6 +219,170 @@ def sanitize_slurs(root: ET.Element) -> ET.Element:
     return root
 
 
+def _pitch_key(note: ET.Element) -> tuple[str, str, str]:
+    """Return a hashable ``(step, alter, octave)`` key for a ``<note>`` element."""
+    return (
+        (note.findtext("pitch/step") or "").strip(),
+        (note.findtext("pitch/alter") or "").strip(),
+        (note.findtext("pitch/octave") or "").strip(),
+    )
+
+
+def _strip_tie(note: ET.Element, tie_type: str) -> None:
+    """Remove ``<tie type=tie_type/>`` and ``<notations>/<tied type=tie_type/>`` from ``note``."""
+    for tie_el in list(note.findall("tie")):
+        if tie_el.get("type") == tie_type:
+            note.remove(tie_el)
+    for nt in list(note.findall("notations")):
+        had_children = len(nt) > 0
+        for tied_el in list(nt.findall("tied")):
+            if tied_el.get("type") == tie_type:
+                nt.remove(tied_el)
+        if had_children and len(nt) == 0:
+            note.remove(nt)
+
+
+def sanitize_orphan_grace_notes(root: ET.Element) -> ET.Element:
+    """Remove unanchored ``<grace/>`` notes in voices/measures with no pitched principal note.
+
+    When a ``(staff, voice)`` group within a measure contains only ``<grace/>`` notes
+    (and no pitched principal notes), MuseScore 4 rejects or corrupts the measure
+    (e.g. ``[2009] Incomplete measure``). This pass removes such unanchored grace notes,
+    repairs any ties attached to them, and inserts a whole-measure rest if the affected
+    staff becomes completely empty in that measure.
+    """
+    parts = root.findall("part") or [root]
+    removed_graces = 0
+    inserted_rests = 0
+    affected_measures: set[int] = set()
+
+    for part in parts:
+        divisions: int = 1
+        beats: int = 4
+        beat_type: int = 4
+        measures = part.findall("measure")
+        if not measures and part is root:
+            measures = root.findall(".//measure")
+
+        dangling_tie_starts: dict[tuple[str, str], set[tuple[str, str, str]]] = {}
+        last_pitched_event_by_sv: dict[tuple[str, str], list[ET.Element]] = {}
+
+        for measure in measures:
+            for attr in measure.findall("attributes"):
+                d_txt = (attr.findtext("divisions") or "").strip()
+                if d_txt.isdigit() and int(d_txt) > 0:
+                    divisions = int(d_txt)
+                for time_el in attr.findall("time"):
+                    b_txt = (time_el.findtext("beats") or "").strip()
+                    bt_txt = (time_el.findtext("beat-type") or "").strip()
+                    if b_txt.isdigit() and int(b_txt) > 0:
+                        beats = int(b_txt)
+                    if bt_txt.isdigit() and int(bt_txt) > 0:
+                        beat_type = int(bt_txt)
+
+            sv_groups: dict[tuple[str, str], list[ET.Element]] = {}
+            for note in measure.findall("note"):
+                staff = (note.findtext("staff") or "1").strip() or "1"
+                voice = (note.findtext("voice") or "1").strip() or "1"
+                sv_groups.setdefault((staff, voice), []).append(note)
+
+            affected_staves: set[str] = set()
+
+            for sv_key, sv_notes in sv_groups.items():
+                staff, _voice = sv_key
+                graces = [n for n in sv_notes if n.find("grace") is not None]
+                pitched_principals = [
+                    n for n in sv_notes if n.find("grace") is None and n.find("rest") is None
+                ]
+
+                if pitched_principals:
+                    pitched_events: list[list[ET.Element]] = []
+                    for n in pitched_principals:
+                        if n.find("chord") is not None and pitched_events:
+                            pitched_events[-1].append(n)
+                        else:
+                            pitched_events.append([n])
+
+                    pending_stops = dangling_tie_starts.pop(sv_key, None)
+                    if pending_stops:
+                        for n in pitched_events[0]:
+                            if _pitch_key(n) in pending_stops:
+                                _strip_tie(n, "stop")
+
+                    last_pitched_event_by_sv[sv_key] = pitched_events[-1]
+                elif graces:
+                    for g in graces:
+                        p_key = _pitch_key(g)
+                        has_stop = any(t.get("type") == "stop" for t in g.findall("tie")) or any(
+                            t.get("type") == "stop" for t in g.findall("./notations/tied")
+                        )
+                        if has_stop:
+                            for prev_n in last_pitched_event_by_sv.get(sv_key, ()):
+                                if _pitch_key(prev_n) == p_key:
+                                    _strip_tie(prev_n, "start")
+
+                        has_start = any(t.get("type") == "start" for t in g.findall("tie")) or any(
+                            t.get("type") == "start" for t in g.findall("./notations/tied")
+                        )
+                        if has_start:
+                            dangling_tie_starts.setdefault(sv_key, set()).add(p_key)
+
+                        measure.remove(g)
+                        removed_graces += 1
+
+                    affected_staves.add(staff)
+                    affected_measures.add(id(measure))
+                else:
+                    dangling_tie_starts.pop(sv_key, None)
+                    last_pitched_event_by_sv.pop(sv_key, None)
+
+            for staff_id in sorted(affected_staves, key=lambda s: int(s) if s.isdigit() else 1):
+                has_staff_note = any(
+                    ((n.findtext("staff") or "1").strip() or "1") == staff_id
+                    for n in measure.findall("note")
+                )
+                if has_staff_note:
+                    continue
+
+                expected_dur = max(1, int(round(divisions * beats * 4 / max(1, beat_type))))
+                staff_num = int(staff_id) if staff_id.isdigit() and int(staff_id) >= 1 else 1
+                default_voice = str((staff_num - 1) * 4 + 1)
+
+                insert_idx = len(measure)
+                for idx, ch in enumerate(measure):
+                    if ch.tag == "barline" and ch.get("location") == "right":
+                        insert_idx = idx
+                        break
+
+                has_earlier_staff_note = staff_num > 1 and any(
+                    (int(s_txt) if s_txt.isdigit() and int(s_txt) >= 1 else 1) < staff_num
+                    for n in measure.findall("note")
+                    for s_txt in [(n.findtext("staff") or "1").strip() or "1"]
+                )
+                if has_earlier_staff_note:
+                    backup_el = ET.Element("backup")
+                    ET.SubElement(backup_el, "duration").text = str(expected_dur)
+                    measure.insert(insert_idx, backup_el)
+                    insert_idx += 1
+
+                rest_note = ET.Element("note")
+                ET.SubElement(rest_note, "rest", {"measure": "yes"})
+                ET.SubElement(rest_note, "duration").text = str(expected_dur)
+                ET.SubElement(rest_note, "voice").text = default_voice
+                ET.SubElement(rest_note, "staff").text = staff_id
+                measure.insert(insert_idx, rest_note)
+                inserted_rests += 1
+
+    if removed_graces:
+        log.info(
+            "Sanitized %d unanchored <grace/> note(s) across %d measure(s) (inserted %d whole-measure rest(s))",
+            removed_graces,
+            len(affected_measures),
+            inserted_rests,
+        )
+    return root
+
+
 def sanitize_score(root: ET.Element) -> ET.Element:
     """Fix unclosed tuplets, invalid tremolos, and unpaired slurs so MuseScore 4 imports cleanly."""
     for orn in root.findall(".//ornaments"):
@@ -231,6 +395,7 @@ def sanitize_score(root: ET.Element) -> ET.Element:
         for measure in part.iter("measure"):
             divisions = _sanitize_measure_tuplets(measure, divisions)
     sanitize_dynamics(root)
+    sanitize_orphan_grace_notes(root)
     return sanitize_slurs(root)
 
 

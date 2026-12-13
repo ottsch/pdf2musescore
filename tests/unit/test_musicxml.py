@@ -1035,3 +1035,158 @@ def test_sanitize_strips_stray_time_mod_on_chord_of_plain_note():
     root = sanitize_score(_score(m))
     assert all(n.find("time-modification") is None for n in root.iter("note"))
     assert list(root.iter("note"))[1].findtext("duration") == "12"
+
+
+# --- Orphan grace-note sanitizing (#59) --------------------------------------
+
+
+def _grace(step="G", octave=4, *, voice=1, staff=1, slur=None, tie=None):
+    parts = [f"<note><grace/><pitch><step>{step}</step><octave>{octave}</octave></pitch>"]
+    if tie:
+        parts.append(f'<tie type="{tie}"/>')
+    parts.append(f"<voice>{voice}</voice><type>eighth</type>")
+    notations = []
+    if slur:
+        notations.append(f'<slur type="{slur}" number="1"/>')
+    if tie:
+        notations.append(f'<tied type="{tie}"/>')
+    if notations:
+        parts.append(f"<notations>{''.join(notations)}</notations>")
+    parts.append(f"<staff>{staff}</staff></note>")
+    return "".join(parts)
+
+
+def _pitched(step="C", octave=4, dur=24, *, voice=1, staff=1, slur=None, tie=None):
+    parts = [f"<note><pitch><step>{step}</step><octave>{octave}</octave></pitch><duration>{dur}</duration>"]
+    if tie:
+        parts.append(f'<tie type="{tie}"/>')
+    parts.append(f"<voice>{voice}</voice><type>half</type>")
+    notations = []
+    if slur:
+        notations.append(f'<slur type="{slur}" number="1"/>')
+    if tie:
+        notations.append(f'<tied type="{tie}"/>')
+    if notations:
+        parts.append(f"<notations>{''.join(notations)}</notations>")
+    parts.append(f"<staff>{staff}</staff></note>")
+    return "".join(parts)
+
+
+def test_sanitize_orphan_grace_only_measure_inserts_rest_and_preserves_valid_graces():
+    # divisions=8, 3/4 time -> whole measure duration = 8 * 3 * 4 / 4 = 24
+    m1 = _grace("D", 5, slur="start") + _pitched("C", 5, 24, slur="stop")
+    m2 = _grace("E", 5, slur="start") + _grace("F", 5, slur="stop")
+    m3 = _pitched("C", 5, 24) + _grace("B", 4, slur="start") + _grace("C", 5, slur="stop")
+    root = sanitize_score(_score(m1, m2, m3, beats=3, beat_type=4, divisions=8))
+    measures = root.findall("./part/measure")
+
+    # M1 pre-grace + slur preserved untouched
+    m1_notes = measures[0].findall("note")
+    assert len(m1_notes) == 2
+    assert m1_notes[0].find("grace") is not None
+    assert m1_notes[0].find("./notations/slur").get("type") == "start"
+    assert m1_notes[1].find("./notations/slur").get("type") == "stop"
+
+    # M2 orphan graces removed, dangling slurs gone, whole-measure rest inserted with dur=24
+    m2_notes = measures[1].findall("note")
+    assert len(m2_notes) == 1
+    assert m2_notes[0].find("grace") is None
+    assert m2_notes[0].find("rest").get("measure") == "yes"
+    assert m2_notes[0].findtext("duration") == "24"
+    assert m2_notes[0].findtext("voice") == "1"
+    assert m2_notes[0].findtext("staff") == "1"
+    assert measures[1].find(".//slur") is None
+
+    # M3 post-grace (Nachschlag) preserved untouched
+    m3_notes = measures[2].findall("note")
+    assert len(m3_notes) == 3
+    assert m3_notes[1].find("grace") is not None
+    assert m3_notes[2].find("grace") is not None
+
+
+def test_sanitize_orphan_grace_before_existing_rest_does_not_duplicate_rest():
+    m = _grace("A", 4, slur="start") + "<note><rest/><duration>48</duration><voice>1</voice><staff>1</staff></note>"
+    root = sanitize_score(_score(m))
+    notes = root.findall("./part/measure/note")
+    assert len(notes) == 1
+    assert notes[0].find("grace") is None
+    rest = notes[0].find("rest")
+    assert rest is not None and rest.get("measure") is None
+    assert notes[0].findtext("duration") == "48"
+    assert root.find(".//slur") is None
+
+
+def test_sanitize_orphan_grace_strips_partner_ties_and_keeps_valid_ties():
+    # Voice 1: M1 pitched C4 ties into M2 orphan grace C4; M3 orphan grace F4 ties into M4 pitched F4.
+    # Voice 2: M1 pitched G3 has a valid tie into M2 pitched G3 (must remain untouched).
+    m1 = (
+        _pitched("C", 4, 48, voice=1, tie="start")
+        + "<backup><duration>48</duration></backup>"
+        + _pitched("G", 3, 48, voice=2, tie="start")
+    )
+    m2 = (
+        _grace("C", 4, voice=1, tie="stop")
+        + "<backup><duration>48</duration></backup>"
+        + _pitched("G", 3, 48, voice=2, tie="stop")
+    )
+    m3 = _grace("F", 4, voice=1, tie="start")
+    m4 = _pitched("F", 4, 48, voice=1, tie="stop")
+
+    root = sanitize_score(_score(m1, m2, m3, m4))
+    measures = root.findall("./part/measure")
+
+    # M1 voice 1 C4 had its dangling start tie stripped
+    m1_v1 = [n for n in measures[0].findall("note") if n.findtext("voice") == "1"][0]
+    assert m1_v1.find("tie") is None
+    assert m1_v1.find("./notations/tied") is None
+
+    # M4 voice 1 F4 had its dangling stop tie stripped
+    m4_v1 = measures[3].findall("note")[0]
+    assert m4_v1.find("tie") is None
+    assert m4_v1.find("./notations/tied") is None
+
+    # M1->M2 voice 2 valid G3 tie remained completely intact
+    m1_v2 = [n for n in measures[0].findall("note") if n.findtext("voice") == "2"][0]
+    m2_v2 = [n for n in measures[1].findall("note") if n.findtext("voice") == "2"][0]
+    assert m1_v2.find("tie").get("type") == "start"
+    assert m1_v2.find("./notations/tied").get("type") == "start"
+    assert m2_v2.find("tie").get("type") == "stop"
+    assert m2_v2.find("./notations/tied").get("type") == "stop"
+
+
+def test_sanitize_orphan_grace_grand_staff_inserts_backup_and_rest_before_barline():
+    m1 = (
+        _pitched("C", 5, 48, voice=1, staff=1)
+        + _grace("E", 3, voice=5, staff=2)
+        + '<barline location="right"><bar-style>light-heavy</bar-style></barline>'
+    )
+    root = sanitize_score(_score(m1))
+    measure = root.find("./part/measure")
+    children = list(measure)
+
+    # Orphan grace on staff 2 is gone; staff 1 pitched note remains
+    notes = measure.findall("note")
+    assert len(notes) == 2
+    assert all(n.find("grace") is None for n in notes)
+
+    # Right barline remains the final element, preceded by <backup> and <rest measure="yes"/> on staff 2
+    assert children[-1].tag == "barline"
+    assert children[-1].get("location") == "right"
+    assert children[-3].tag == "backup"
+    assert children[-3].findtext("duration") == "48"
+    rest_note = children[-2]
+    assert rest_note.tag == "note"
+    assert rest_note.find("rest").get("measure") == "yes"
+    assert rest_note.findtext("duration") == "48"
+    assert rest_note.findtext("voice") == "5"
+    assert rest_note.findtext("staff") == "2"
+
+
+def test_sanitize_empty_measure_without_orphan_grace_is_untouched():
+    m1 = _pitched("C", 4, 48)
+    m2 = '<barline location="right"><bar-style>light-light</bar-style></barline>'
+    root = sanitize_score(_score(m1, m2))
+    m2_el = root.findall("./part/measure")[1]
+    assert [ch.tag for ch in m2_el] == ["barline"]
+    assert m2_el.find("note") is None
+    assert m2_el.find(".//rest") is None

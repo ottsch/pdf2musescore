@@ -13,6 +13,8 @@ from typing import Callable, Optional
 
 log = logging.getLogger(__name__)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
+_BENIGN_MUSESCORE_LOG_PATTERNS = ("failed read config data", "plugins.json", "extensionsloader")
+_NOTATION_MODULE_PATTERNS = ("convertercontroller", "notationreader", "importmxml")
 
 
 def _read_recent_musescore_error(since_ts: float, log_dir: Optional[Path] = None) -> Optional[str]:
@@ -41,18 +43,31 @@ def _read_recent_musescore_error(since_ts: float, log_dir: Optional[Path] = None
             return None
 
         lines = best_file.read_text(encoding="utf-8", errors="replace").splitlines()
-        generic_err: Optional[str] = None
+        best_rank: Optional[int] = None
+        best_msg: Optional[str] = None
         for line in reversed(lines):
             if "| ERROR" not in line:
                 continue
             cleaned = _HTML_TAG_RE.sub("", line).strip()
+            lowered = cleaned.lower()
+            if any(pat in lowered for pat in _BENIGN_MUSESCORE_LOG_PATTERNS):
+                continue
             parts = [p.strip() for p in cleaned.split("|")]
-            msg = parts[-1] if parts else cleaned
-            if "failed load notation" in cleaned.lower() or "err:" in cleaned.lower():
-                return msg[:220]
-            if generic_err is None:
-                generic_err = msg[:220]
-        return generic_err
+            msg = (parts[-1] if parts else cleaned)[:220]
+            if "failed load notation" in lowered:
+                return msg
+            if any(pat in lowered for pat in _NOTATION_MODULE_PATTERNS):
+                rank = 1
+            elif "failed convert" in lowered:
+                rank = 2
+            elif "err:" in lowered:
+                rank = 3
+            else:
+                rank = 4
+            if best_rank is None or rank < best_rank:
+                best_rank = rank
+                best_msg = msg
+        return best_msg
     except Exception:
         return None
 
@@ -86,8 +101,13 @@ class MuseScoreExporter:
         cmd = [str(self.exe), "-o", str(dst), str(src)]
         log.info("Running MuseScore: %s", " ".join(cmd))
         started = time.time()
+        extra_kwargs: dict[str, object] = {}
+        if sys.platform == "win32":
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            if flags:
+                extra_kwargs["creationflags"] = flags
         try:
-            res = self._run(cmd, capture_output=True, text=True, timeout=self.timeout_sec)
+            res = self._run(cmd, capture_output=True, text=True, timeout=self.timeout_sec, **extra_kwargs)
         except subprocess.TimeoutExpired as exc:
             raise ExportError(f"MuseScore timed out after {self.timeout_sec}s") from exc
         except OSError as exc:
