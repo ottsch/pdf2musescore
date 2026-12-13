@@ -593,6 +593,19 @@ def _resolve_all_systems_boxes(
     return boxes
 
 
+_PLUCKED_STRING_TOKENS = ("harp", "guitar", "lute", "banjo", "mandolin", "ukulele")
+
+
+def _is_bowed_string_score_parts(score_parts: Sequence[ET.Element]) -> bool:
+    """Return True when the score has a single bowed-string part (e.g. ``strings.cello``)."""
+    if len(score_parts) != 1:
+        return False
+    sound = (score_parts[0].findtext("./score-instrument/instrument-sound") or "").strip().lower()
+    if not sound.startswith("strings."):
+        return False
+    return not any(tok in sound for tok in _PLUCKED_STRING_TOKENS)
+
+
 def annotate_standard_page_instruments(
     img_path: Path,
     xml_path: Path,
@@ -609,6 +622,7 @@ def annotate_standard_page_instruments(
     rehearsal_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
     detect_sections: bool = True,
     section_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
+    fallback_instruments: Optional[Sequence[str]] = None,
 ) -> list[str]:
     """Detect written instrument names, tempo/expressions, and rehearsal marks in Standard Mode."""
     from ..fullscore.instruments import (
@@ -631,6 +645,7 @@ def annotate_standard_page_instruments(
     from ..tempo import (
         detect_staff_barlines,
         extract_system_band_annotations,
+        extract_techniques_below_system,
         map_system_tempos_to_measures,
     )
 
@@ -703,6 +718,25 @@ def annotate_standard_page_instruments(
             if not is_perc:
                 pitched_i += 1
             resolved_names.append(lbl.full_name)
+        elif (
+            fallback_instruments is not None
+            and idx < len(fallback_instruments)
+            and fallback_instruments[idx]
+            and fallback_instruments[idx].strip() not in ("Piano", "Voice")
+            and is_recognized_instrument_label(fallback_instruments[idx])
+            and is_homr_default_voice(sp)
+        ):
+            fb_name = fallback_instruments[idx].strip()
+            prof, is_perc = set_score_part_instrument(
+                sp,
+                fb_name,
+                clef=clef,
+                pitched_channel_index=pitched_i,
+            )
+            sync_part_transpose(part_el, prof)
+            if not is_perc:
+                pitched_i += 1
+            resolved_names.append(fb_name)
         elif is_homr_default_voice(sp):
             prof, _ = set_score_part_instrument(
                 sp,
@@ -719,6 +753,13 @@ def annotate_standard_page_instruments(
             if not is_percussion_instrument(pname):
                 pitched_i += 1
             resolved_names.append(pname)
+
+    is_bowed_strings = _is_bowed_string_score_parts(score_parts)
+    allow_techniques = is_bowed_strings or all(
+        (sp.findtext("./score-instrument/instrument-sound") or "").strip().lower() in ("", "keyboard.piano", "voice")
+        and detected[i] is None
+        for i, sp in enumerate(score_parts)
+    )
 
     if (detect_tempo or detect_rehearsal or detect_sections) and multi_staffs:
         sys_boxes = _resolve_all_systems_boxes(multi_staffs, to_input_image)
@@ -747,6 +788,7 @@ def annotate_standard_page_instruments(
                 for s_idx, (sx0, sx1, sy0, sy1) in enumerate(sys_boxes):
                     expr_min_y = max(0, int(sy0) - int(max(95.0, avg_h * 2.4)))
                     unboxed_max_y = int(sy0 - max(18.0, 0.28 * max(20.0, avg_h)))
+                    prev_tech_kwargs: dict[str, Any] = {}
                     if s_idx == 0:
                         if sy0 < 25:
                             all_sys_tempos.append([])
@@ -757,8 +799,21 @@ def annotate_standard_page_instruments(
                         band_top, band_bot = 0, int(sy0) + 8
                     else:
                         prev_bot = sys_boxes[s_idx - 1][3]
-                        band_top = max(int(prev_bot) - 4, int(sy0) - int(max(110.0, avg_h * 2.6)))
                         band_bot = int(sy0) + 6
+                        default_band_top = max(int(prev_bot) - 4, int(sy0) - int(max(110.0, avg_h * 2.6)))
+                        if sy0 > prev_bot:
+                            expr_min_y = max(expr_min_y, int(0.5 * (prev_bot + sy0)))
+                        if is_bowed_strings and detect_tempo:
+                            band_top = max(0, int(prev_bot) - 6)
+                            prev_tech_kwargs = {
+                                "prev_sys_bot_y": int(prev_bot),
+                                "prev_sys_min_x": sys_boxes[s_idx - 1][0],
+                                "prev_sys_max_x": sys_boxes[s_idx - 1][1],
+                                "prev_tech_max_y": int(min(prev_bot + max(90.0, avg_h * 2.2), 0.5 * (prev_bot + sy0))),
+                                "tempo_min_y": max(default_band_top, int(prev_bot) + 4),
+                            }
+                        else:
+                            band_top = default_band_top
 
                     if detect_tempo or detect_rehearsal:
                         band_res = extract_system_band_annotations(
@@ -780,7 +835,12 @@ def annotate_standard_page_instruments(
                             tempo_ocr_runner=tempo_ocr_runner,
                             rehearsal_ocr_runner=rehearsal_ocr_runner,
                             source_name=Path(img_path).name,
+                            include_techniques=allow_techniques,
+                            **prev_tech_kwargs,
                         )
+                        if is_bowed_strings and detect_tempo and s_idx >= 1 and band_res.prev_system_techniques:
+                            all_sys_tempos[s_idx - 1].extend(band_res.prev_system_techniques)
+                            all_sys_tempos[s_idx - 1].sort(key=lambda item: item.x_left)
                         all_sys_tempos.append(band_res.tempos)
                         all_sys_rehearsals.append(band_res.rehearsal_marks)
                         all_sys_barlines.append(detect_staff_barlines(gray, int(sy0), int(sy1), int(sx0), int(sx1)))
@@ -790,6 +850,22 @@ def annotate_standard_page_instruments(
                         all_sys_rehearsals.append([])
                         all_sys_barlines.append([])
                         all_sys_x_bounds.append((sx0, sx1))
+
+                if is_bowed_strings and detect_tempo and all_sys_tempos:
+                    below_techs = extract_techniques_below_system(
+                        img,
+                        max(0, int(sys_boxes[-1][3]) - 6),
+                        min(img.shape[0], int(sys_boxes[-1][3]) + int(max(95.0, avg_h * 2.4))),
+                        sys_min_x=sys_boxes[-1][0],
+                        sys_max_x=sys_boxes[-1][1],
+                        ocr_reader=ocr_reader,
+                        ocr_dir=ocr_dir,
+                        tempo_ocr_runner=tempo_ocr_runner,
+                        source_name=Path(img_path).name,
+                    )
+                    if below_techs:
+                        all_sys_tempos[-1].extend(below_techs)
+                        all_sys_tempos[-1].sort(key=lambda item: item.x_left)
 
                 section_sys_indices: list[int] = []
                 if detect_sections:
@@ -988,6 +1064,8 @@ def _default_run_homr(image_paths: Sequence[Path],
     if (preprocess_mode or "auto").strip().lower() == "none":
         hmain.color_adjust.apply_clahe = lambda img: img
 
+    carry_instruments: list[str] = []
+
     try:
         with capture_standard_homr_geometry(hmain, captured):
             def _process_one(img: Path) -> Optional[Path]:
@@ -997,14 +1075,19 @@ def _default_run_homr(image_paths: Sequence[Path],
                 if not xml_path.is_file():
                     return None
                 try:
-                    annotate_standard_page_instruments(
+                    resolved = annotate_standard_page_instruments(
                         img,
                         xml_path,
                         captured.get("multi_staffs", ()),
                         captured.get("to_input_image"),
                         ocr_reader=htitle._reader,
                         ocr_dir=ocr_ver_dir,
+                        fallback_instruments=carry_instruments or None,
                     )
+                    if any(
+                        name and name.strip() not in ("Piano", "Voice") for name in resolved
+                    ):
+                        carry_instruments[:] = list(resolved)
                 except Exception as exc:
                     log.warning("Standard instrument annotation failed on %s: %s", img.name, exc)
                 return xml_path

@@ -354,15 +354,24 @@ def sanitize_orphan_grace_notes(root: ET.Element) -> ET.Element:
                         insert_idx = idx
                         break
 
-                has_earlier_staff_note = staff_num > 1 and any(
-                    (int(s_txt) if s_txt.isdigit() and int(s_txt) >= 1 else 1) < staff_num
-                    for n in measure.findall("note")
-                    for s_txt in [(n.findtext("staff") or "1").strip() or "1"]
-                )
-                if has_earlier_staff_note:
+                cursor = 0
+                for el in list(measure)[:insert_idx]:
+                    if el.tag == "backup":
+                        cursor -= _note_duration(el)
+                    elif el.tag == "forward":
+                        cursor += _note_duration(el)
+                    elif el.tag == "note" and el.find("grace") is None and el.find("chord") is None:
+                        cursor += _note_duration(el)
+
+                if cursor > 0:
                     backup_el = ET.Element("backup")
-                    ET.SubElement(backup_el, "duration").text = str(expected_dur)
+                    ET.SubElement(backup_el, "duration").text = str(cursor)
                     measure.insert(insert_idx, backup_el)
+                    insert_idx += 1
+                elif cursor < 0:
+                    forward_el = ET.Element("forward")
+                    ET.SubElement(forward_el, "duration").text = str(-cursor)
+                    measure.insert(insert_idx, forward_el)
                     insert_idx += 1
 
                 rest_note = ET.Element("note")
@@ -771,26 +780,72 @@ def apply_clef_override(root: ET.Element, clef_override: str) -> ET.Element:
     if key == "auto" or key not in _CLEF_MAP:
         return root
     sign_val, line_val = _CLEF_MAP[key]
-    clefs = root.findall(".//attributes/clef")
-    if not clefs:
-        first_attr = root.find(".//measure/attributes")
-        if first_attr is not None:
-            c = ET.SubElement(first_attr, "clef")
-            ET.SubElement(c, "sign").text = sign_val
-            ET.SubElement(c, "line").text = line_val
-        return root
-    for clef in clefs:
-        num = clef.get("number")
-        if num not in (None, "1"):
+    parts = root.findall("part") or [root]
+    removed_mid_score = 0
+
+    for part in parts:
+        measures = part.findall("measure")
+        if not measures and part is root:
+            measures = root.findall(".//measure")
+        if not measures:
             continue
-        sign_el = clef.find("sign")
-        if sign_el is None:
-            sign_el = ET.SubElement(clef, "sign")
-        sign_el.text = sign_val
-        line_el = clef.find("line")
-        if line_el is None:
-            line_el = ET.SubElement(clef, "line")
-        line_el.text = line_val
+
+        m1 = measures[0]
+        primary_clefs_m1: list[tuple[ET.Element, ET.Element]] = []
+        for attrs in m1.findall("attributes"):
+            for clef_el in attrs.findall("clef"):
+                if clef_el.get("number") in (None, "1"):
+                    primary_clefs_m1.append((attrs, clef_el))
+
+        if primary_clefs_m1:
+            _first_attrs, first_clef = primary_clefs_m1[0]
+            sign_el = first_clef.find("sign")
+            if sign_el is None:
+                sign_el = ET.SubElement(first_clef, "sign")
+            sign_el.text = sign_val
+            line_el = first_clef.find("line")
+            if line_el is None:
+                line_el = ET.SubElement(first_clef, "line")
+            line_el.text = line_val
+
+            for attrs_el, dup_clef in primary_clefs_m1[1:]:
+                attrs_el.remove(dup_clef)
+                removed_mid_score += 1
+                if len(attrs_el) == 0:
+                    m1.remove(attrs_el)
+        else:
+            first_attr = m1.find("attributes")
+            if first_attr is None:
+                first_attr = ET.Element("attributes")
+                insert_idx = 1 if len(m1) > 0 and m1[0].tag == "print" else 0
+                m1.insert(insert_idx, first_attr)
+            c_el = ET.Element("clef")
+            ET.SubElement(c_el, "sign").text = sign_val
+            ET.SubElement(c_el, "line").text = line_val
+            attr_insert_idx = len(first_attr)
+            for idx, ch in enumerate(first_attr):
+                if ch.tag in ("staff-details", "transpose", "directive", "measure-style"):
+                    attr_insert_idx = idx
+                    break
+            first_attr.insert(attr_insert_idx, c_el)
+
+        for measure in measures[1:]:
+            for attrs in list(measure.findall("attributes")):
+                for clef_el in list(attrs.findall("clef")):
+                    if clef_el.get("number") in (None, "1"):
+                        attrs.remove(clef_el)
+                        removed_mid_score += 1
+                if len(attrs) == 0:
+                    measure.remove(attrs)
+
+    if removed_mid_score:
+        log.info(
+            "Applied clef override %s (%s/%s): removed %d mid-score clef change(s)",
+            key,
+            sign_val,
+            line_val,
+            removed_mid_score,
+        )
     return root
 
 

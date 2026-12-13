@@ -6,7 +6,7 @@ from enum import Enum
 import logging
 import re
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
@@ -92,7 +92,7 @@ _BPM_OCR_DIGIT_MAP = str.maketrans(
 _PAREN_IN_ONE_RE = re.compile(r"\(\s*in\s+[1-4tlI|]\s*\)", re.IGNORECASE)
 _PAREN_METRONOME_RE = re.compile(r"\([^)]*[=≈][^)]*\)")
 
-_EXPR_MODIFIER_PAT = r"(?:poco\s+a\s+poco|poco|molto|sempre|pi[uù]|meno)"
+_EXPR_MODIFIER_PAT = r"(?:poc{1,2}o\s+a\s+poc{1,2}o|poc{1,2}o|molto|sempre|pi[uù]|meno)"
 _EXPR_TERMS_PAT = (
     r"tranguillo|tranquillo|trang\.{1,3}|tranq\.{1,3}|"
     r"ritardando|ritard\.{1,3}|rit\.{1,3}|"
@@ -149,6 +149,16 @@ _EXPR_CANONICAL_TERMS: dict[str, str] = {
     "allarg..": "allarg.",
     "allarg...": "allarg.",
 }
+_TECH_MODIFIER_PAT = r"(?:sempre|poc{1,2}o)"
+_TECH_TERMS_PAT = r"(?:(?:p{1,3}|mp|mf|f{1,3})\s*)?(?:pizzicato|pizz\.{0,3})|ar[cç]o\.?"
+_TECHNIQUE_RE = re.compile(
+    rf"(?P<full>(?:(?P<mod>{_TECH_MODIFIER_PAT})\s+)?(?P<term>{_TECH_TERMS_PAT}))(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
+_TECHNIQUE_CLASSIFY_RE = re.compile(
+    r"(?:^|\b)(?:(?:(?:p{1,3}|mp|mf|f{1,3})\s*)?(?:pizzicato|pizz\.{0,3})|ar[cç]o\.?)(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
 _XML_SPACE_ATTR = "{http://www.w3.org/XML/1998/namespace}space"
 
 _UNIT_MAP: dict[str, str] = {
@@ -177,10 +187,13 @@ class MarkingKind(str, Enum):
     TEMPO = "tempo"
     TEMPO_MODIFIER = "tempo_modifier"
     EXPRESSION = "expression"
+    TECHNIQUE = "technique"
 
 
 def classify_expression_kind(text: str) -> MarkingKind:
-    """Classify a parsed expression token as a tempo modifier (e.g. ``rit.``) or character expression."""
+    """Classify a parsed expression token as a tempo modifier, technique, or character expression."""
+    if _TECHNIQUE_CLASSIFY_RE.search(text or ""):
+        return MarkingKind.TECHNIQUE
     if _TEMPO_MODIFIER_TERM_RE.search(text or ""):
         return MarkingKind.TEMPO_MODIFIER
     return MarkingKind.EXPRESSION
@@ -376,11 +389,60 @@ def _normalize_expr_match(match: re.Match[str]) -> str:
     mod = match.group("mod")
     term = match.group("term")
     term_norm = _EXPR_CANONICAL_TERMS.get(term.lower(), term.lower())
-    return f"{re.sub(r'\\s+', ' ', mod.lower()).strip()} {term_norm}" if mod else term_norm
+    if not mod:
+        return term_norm
+    mod_norm = re.sub(r"\bpocco\b", "poco", re.sub(r"\s+", " ", mod.lower()).strip())
+    return f"{mod_norm} {term_norm}"
 
 
-def parse_expression_tokens(raw: str) -> list[tuple[str, int, int]]:
-    """Parse an OCR line containing expression/tempo-modifier markings into ``(text, start, end)`` spans.
+def _normalize_tech_match(match: re.Match[str]) -> str:
+    mod = match.group("mod")
+    term = (match.group("term") or "").strip().lower()
+    stripped = re.sub(r"^(?:p{1,3}|mp|mf|f{1,3})\s*(?=pizz)", "", term)
+    if stripped.startswith("pizzicato"):
+        term_norm = "pizzicato"
+    elif stripped.startswith("pizz"):
+        term_norm = "pizz."
+    else:
+        term_norm = "arco"
+    if not mod:
+        return term_norm
+    mod_norm = re.sub(r"\bpocco\b", "poco", re.sub(r"\s+", " ", mod.lower()).strip())
+    return f"{mod_norm} {term_norm}"
+
+
+def _find_expr_and_tech_matches(
+    cleaned: str,
+    *,
+    include_techniques: bool = False,
+) -> list[tuple[int, int, str]]:
+    """Return non-overlapping ``(start, end, normalized_text)`` spans sorted by start."""
+    raw_matches: list[tuple[int, int, str]] = []
+    for match in _EXPRESSION_RE.finditer(cleaned):
+        start, end = match.span("full")
+        if start > 0 and cleaned[start - 1].isalnum():
+            continue
+        raw_matches.append((start, end, _normalize_expr_match(match)))
+
+    if include_techniques:
+        for match in _TECHNIQUE_RE.finditer(cleaned):
+            start, end = match.span("full")
+            if start > 0 and cleaned[start - 1].isalnum():
+                continue
+            if any(not (end <= ms or start >= me) for ms, me, _ in raw_matches):
+                continue
+            raw_matches.append((start, end, _normalize_tech_match(match)))
+
+    raw_matches.sort(key=lambda item: item[0])
+    return raw_matches
+
+
+def parse_expression_tokens(
+    raw: str,
+    *,
+    include_techniques: bool = False,
+) -> list[tuple[str, int, int]]:
+    """Parse an OCR line containing expression/tempo-modifier (and optional technique) markings.
 
     Splits combined OCR boxes such as ``'trang. rit.'`` -> ``[('tranq.', 0, 6), ('rit.', 7, 11)]``.
     Only returns matches when every alphanumeric word in the line is accounted for.
@@ -391,13 +453,10 @@ def parse_expression_tokens(raw: str) -> list[tuple[str, int, int]]:
 
     spans: list[tuple[str, int, int]] = []
     consumed = bytearray(len(cleaned))
-    for match in _EXPRESSION_RE.finditer(cleaned):
-        start, end = match.span("full")
-        if start > 0 and cleaned[start - 1].isalnum():
-            continue
+    for start, end, norm_txt in _find_expr_and_tech_matches(cleaned, include_techniques=include_techniques):
         for pos in range(start, end):
             consumed[pos] = 1
-        spans.append((_normalize_expr_match(match), start, end))
+        spans.append((norm_txt, start, end))
 
     if not spans:
         return []
@@ -411,36 +470,34 @@ def parse_band_line_spans(
     raw: str,
     *,
     include_expressions: bool = True,
+    include_techniques: bool = False,
 ) -> list[tuple[TempoMarking, int, int]]:
     """Decompose an OCR line into ordered ``(TempoMarking, char_start, char_end)`` spans.
 
-    Handles pure tempos, pure expressions/modifiers (including Sibelius ``'rit._'``), and
-    combined OCR lines such as ``'rit. d=60'`` or ``'9 d=60 rit.'`` without swallowing either token.
+    Handles pure tempos, pure expressions/modifiers (including Sibelius ``'rit._'``),
+    optional string techniques (``pizz.``/``arco``), and combined OCR lines such as
+    ``'rit. d=60'`` or ``'9 d=60 rit.'`` without swallowing either token.
     """
     cleaned = re.sub(r"\s+", " ", (raw or "")).strip()
     if not cleaned or len(cleaned) > 80 or _BOILERPLATE_RE.search(cleaned):
         return []
 
-    if not _TEMPO_START_RE.match(cleaned):
-        expr_only = parse_expression_tokens(cleaned)
-        if expr_only and not any("tempo" in et.lower() for et, _, _ in expr_only):
-            if not include_expressions:
-                return []
-            return [
-                (
-                    TempoMarking(text=et, bpm=None, raw_ocr=cleaned, kind=classify_expression_kind(et)),
-                    s,
-                    e,
-                )
-                for et, s, e in expr_only
-            ]
+    def _keep_expr_item(kind: MarkingKind) -> bool:
+        if kind == MarkingKind.TECHNIQUE:
+            return include_techniques
+        return include_expressions
 
-    expr_matches: list[tuple[int, int, str]] = []
-    for match in _EXPRESSION_RE.finditer(cleaned):
-        s, e = match.span("full")
-        if s > 0 and cleaned[s - 1].isalnum():
-            continue
-        expr_matches.append((s, e, _normalize_expr_match(match)))
+    if not _TEMPO_START_RE.match(cleaned):
+        expr_only = parse_expression_tokens(cleaned, include_techniques=include_techniques)
+        if expr_only and not any("tempo" in et.lower() for et, _, _ in expr_only):
+            items: list[tuple[TempoMarking, int, int]] = []
+            for et, s, e in expr_only:
+                kind = classify_expression_kind(et)
+                if _keep_expr_item(kind):
+                    items.append((TempoMarking(text=et, bpm=None, raw_ocr=cleaned, kind=kind), s, e))
+            return items
+
+    expr_matches = _find_expr_and_tech_matches(cleaned, include_techniques=include_techniques)
 
     leading: list[tuple[TempoMarking, int, int]] = []
     core_start = 0
@@ -468,7 +525,7 @@ def parse_band_line_spans(
         if "tempo" in norm_txt.lower():
             break
         kind = classify_expression_kind(norm_txt)
-        if kind != MarkingKind.TEMPO_MODIFIER and not has_metro_in_core:
+        if kind not in (MarkingKind.TEMPO_MODIFIER, MarkingKind.TECHNIQUE) and not has_metro_in_core:
             break
         if _TRAIL_EXPR_SEP_RE.match(cleaned[e:core_end]):
             trailing_rev.append(
@@ -491,24 +548,18 @@ def parse_band_line_spans(
         if core_tempo is None:
             return []
         result: list[tuple[TempoMarking, int, int]] = []
-        if include_expressions:
-            result.extend(leading)
+        result.extend(item for item in leading if _keep_expr_item(item[0].kind))
         result.append((core_tempo, c_s, c_e))
-        if include_expressions:
-            result.extend(trailing)
+        result.extend(item for item in trailing if _keep_expr_item(item[0].kind))
         return result
 
-    if not include_expressions:
-        return []
-    expr_fallback = parse_expression_tokens(cleaned)
-    return [
-        (
-            TempoMarking(text=et, bpm=None, raw_ocr=cleaned, kind=classify_expression_kind(et)),
-            s,
-            e,
-        )
-        for et, s, e in expr_fallback
-    ]
+    expr_fallback = parse_expression_tokens(cleaned, include_techniques=include_techniques)
+    fallback_items: list[tuple[TempoMarking, int, int]] = []
+    for et, s, e in expr_fallback:
+        kind = classify_expression_kind(et)
+        if _keep_expr_item(kind):
+            fallback_items.append((TempoMarking(text=et, bpm=None, raw_ocr=cleaned, kind=kind), s, e))
+    return fallback_items
 
 
 def _merge_horizontal_ocr_boxes(
@@ -538,7 +589,7 @@ def _merge_horizontal_ocr_boxes(
                 continue
             if re.fullmatch(r"\d{1,3}", prev_text) and (is_metro or is_complete_metro):
                 continue
-            if bool(parse_expression_tokens(prev_text)) and "tempo" not in prev_text.lower():
+            if bool(parse_expression_tokens(prev_text, include_techniques=True)) and "tempo" not in prev_text.lower():
                 continue
 
             use_metro = is_metro or (is_bpm_tok and _EQ_TAIL_RE.search(prev_text) is not None)
@@ -649,6 +700,8 @@ def extract_tempo_markings_in_band(
     ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
     source_name: str = "",
     include_expressions: bool = True,
+    include_techniques: bool = False,
+    tempo_min_y: Optional[int] = None,
     expr_min_y: Optional[int] = None,
     precomputed_ocr: Optional[tuple[Sequence[Any], Sequence[str]]] = None,
     exclude_boxes: Sequence[tuple[float, float, float, float]] = (),
@@ -690,12 +743,18 @@ def extract_tempo_markings_in_band(
 
     raw_cands: list[tuple[tuple[int, int, float], PositionedTempo]] = []
     for left, top, right, bottom, txt in merged_boxes:
-        spans = parse_band_line_spans(txt, include_expressions=include_expressions)
+        spans = parse_band_line_spans(
+            txt,
+            include_expressions=include_expressions,
+            include_techniques=include_techniques,
+        )
         if not spans:
             continue
         cleaned_len = max(1, len(re.sub(r"\s+", " ", txt).strip()))
         box_w = max(1.0, float(right - left))
         for tm, c_start, c_end in spans:
+            if tm.kind == MarkingKind.TEMPO and tempo_min_y is not None and (y0 + bottom) < tempo_min_y:
+                continue
             if tm.kind != MarkingKind.TEMPO and expr_min_y is not None and (y0 + bottom) < expr_min_y:
                 continue
             if len(spans) == 1 and tm.kind == MarkingKind.TEMPO:
@@ -724,11 +783,11 @@ def extract_tempo_markings_in_band(
     if not raw_cands:
         return []
 
-    # Deduplicate horizontally overlapping detections per category (main tempo vs expression/modifier)
+    # Deduplicate horizontally overlapping detections per category (tempo / modifier / expression / technique)
     kept: list[tuple[tuple[int, int, float], PositionedTempo]] = []
     for score, pt in sorted(raw_cands, key=lambda item: item[0], reverse=True):
         overlaps = any(
-            ex.tempo.is_expression == pt.tempo.is_expression
+            ex.tempo.kind == pt.tempo.kind
             and min(pt.x_right, ex.x_right) - max(pt.x_left, ex.x_left) > 10.0
             for _, ex in kept
         )
@@ -756,6 +815,46 @@ class SystemBandAnnotations:
 
     tempos: list[PositionedTempo]
     rehearsal_marks: list[PositionedRehearsal]
+    prev_system_techniques: list[PositionedTempo] = field(default_factory=list)
+
+
+def extract_techniques_below_system(
+    img: np.ndarray,
+    y_top: int,
+    y_bot: int,
+    *,
+    sys_min_x: float = 0.0,
+    sys_max_x: float = 0.0,
+    ocr_reader: Any = None,
+    ocr_dir: Optional[Path] = None,
+    tempo_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
+    source_name: str = "",
+) -> list[PositionedTempo]:
+    """Extract string technique markings (``pizz.``/``arco``) from a narrow strip below a staff system."""
+    try:
+        hits = extract_tempo_markings_in_band(
+            img,
+            y_top,
+            y_bot,
+            sys_min_x=float(sys_min_x),
+            sys_max_x=float(sys_max_x),
+            ocr_reader=ocr_reader,
+            ocr_dir=ocr_dir,
+            ocr_runner=tempo_ocr_runner,
+            source_name=source_name,
+            include_expressions=False,
+            include_techniques=True,
+        )
+    except Exception as exc:
+        log.warning(
+            "Below-system technique OCR failed on %s (y=%d..%d): %s",
+            source_name or "image",
+            y_top,
+            y_bot,
+            exc,
+        )
+        return []
+    return [pt for pt in hits if pt.tempo.kind == MarkingKind.TECHNIQUE]
 
 
 def extract_system_band_annotations(
@@ -765,6 +864,7 @@ def extract_system_band_annotations(
     *,
     sys_min_x: float = 0.0,
     sys_max_x: float = 0.0,
+    tempo_min_y: Optional[int] = None,
     expr_min_y: Optional[int] = None,
     unboxed_min_y: Optional[int] = None,
     unboxed_max_y: Optional[int] = None,
@@ -780,6 +880,11 @@ def extract_system_band_annotations(
     rehearsal_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
     box_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
     source_name: str = "",
+    include_techniques: bool = False,
+    prev_sys_bot_y: Optional[int] = None,
+    prev_sys_min_x: float = 0.0,
+    prev_sys_max_x: float = 0.0,
+    prev_tech_max_y: Optional[int] = None,
 ) -> SystemBandAnnotations:
     """Extract rehearsal marks and positioned tempos/expressions from ``[y_top, y_bot)`` in one shared OCR pass."""
     h_px = int(img.shape[0])
@@ -864,6 +969,50 @@ def extract_system_band_annotations(
             log.warning("Rehearsal mark OCR failed on %s (y=%d..%d): %s", source_name or "image", y0, y1, exc)
 
     exclude_boxes = [(r.x_left, r.y_top, r.x_right, r.y_bottom) for r in rehearsal_marks]
+    prev_system_techniques: list[PositionedTempo] = []
+    tempo_ocr_cache = shared_ocr if tempo_ocr_runner is None else None
+    if (
+        detect_tempo
+        and include_techniques
+        and prev_sys_bot_y is not None
+        and prev_tech_max_y is not None
+        and prev_tech_max_y >= prev_sys_bot_y - 6
+    ):
+        try:
+            if tempo_ocr_cache is None:
+                from .fullscore.instruments import _run_rapidocr_on_crop
+
+                tempo_ocr_cache = _run_rapidocr_on_crop(
+                    img[y0:y1, :],
+                    ocr_reader=ocr_reader,
+                    ocr_dir=ocr_dir,
+                    ocr_runner=tempo_ocr_runner,
+                )
+            if tempo_ocr_cache is not None:
+                raw_prev_techs = extract_tempo_markings_in_band(
+                    img,
+                    y0,
+                    y1,
+                    sys_min_x=float(prev_sys_min_x),
+                    sys_max_x=float(prev_sys_max_x),
+                    source_name=source_name,
+                    include_expressions=False,
+                    include_techniques=True,
+                    precomputed_ocr=tempo_ocr_cache,
+                    exclude_boxes=exclude_boxes,
+                )
+                y_lo_tech = float(prev_sys_bot_y - 6)
+                y_hi_tech = float(prev_tech_max_y)
+                for pt in raw_prev_techs:
+                    cy = 0.5 * (pt.y_top + pt.y_bottom)
+                    if pt.tempo.kind == MarkingKind.TECHNIQUE and y_lo_tech <= cy <= y_hi_tech:
+                        prev_system_techniques.append(pt)
+        except Exception as exc:
+            log.warning("Previous-system technique OCR failed on %s (y=%d..%d): %s", source_name or "image", y0, y1, exc)
+
+    tempo_exclude_boxes = exclude_boxes + [
+        (pt.x_left, pt.y_top, pt.x_right, pt.y_bottom) for pt in prev_system_techniques
+    ]
     tempos: list[PositionedTempo] = []
     if detect_tempo:
         try:
@@ -877,14 +1026,20 @@ def extract_system_band_annotations(
                 ocr_dir=ocr_dir,
                 ocr_runner=tempo_ocr_runner,
                 source_name=source_name,
+                include_techniques=include_techniques,
+                tempo_min_y=tempo_min_y,
                 expr_min_y=expr_min_y,
-                precomputed_ocr=shared_ocr if tempo_ocr_runner is None else None,
-                exclude_boxes=exclude_boxes,
+                precomputed_ocr=tempo_ocr_cache,
+                exclude_boxes=tempo_exclude_boxes,
             )
         except Exception as exc:
             log.warning("Tempo OCR failed on %s (y=%d..%d): %s", source_name or "image", y0, y1, exc)
 
-    return SystemBandAnnotations(tempos=tempos, rehearsal_marks=rehearsal_marks)
+    return SystemBandAnnotations(
+        tempos=tempos,
+        rehearsal_marks=rehearsal_marks,
+        prev_system_techniques=prev_system_techniques,
+    )
 
 
 def detect_staff_barlines(
@@ -1149,8 +1304,22 @@ def apply_tempo_marking(
         return False
     measure = measures[measure_index]
 
-    # Idempotent per category: expressions deduplicate by matching words text; main tempos by metronome/sound
-    if tempo.is_expression:
+    # Idempotent per category: expressions/techniques deduplicate by matching words text; main tempos by metronome/sound
+    if tempo.kind == MarkingKind.TECHNIQUE:
+        target_low = tempo.text.strip().lower()
+        for w_el in measure.findall("./direction/direction-type/words"):
+            if (w_el.text or "").strip().lower() == target_low:
+                return False
+        direction = ET.Element("direction", {"placement": "above"})
+        dt_words = ET.SubElement(direction, "direction-type")
+        words = ET.SubElement(dt_words, "words")
+        words.text = tempo.text
+        low_txt = tempo.text.lower()
+        if "pizz" in low_txt:
+            ET.SubElement(direction, "sound", {"pizzicato": "yes"})
+        elif "arco" in low_txt:
+            ET.SubElement(direction, "sound", {"pizzicato": "no"})
+    elif tempo.is_expression:
         target_low = tempo.text.strip().lower()
         for w_el in measure.findall("./direction/direction-type/words"):
             if (w_el.text or "").strip().lower() == target_low:
@@ -1192,7 +1361,7 @@ def apply_tempo_marking(
     measure.insert(insert_pos, direction)
     log.info(
         "Injected %s marking into %s measure %s: text=%r bpm=%s sound_tempo=%s",
-        "expression" if tempo.is_expression else "tempo",
+        tempo.kind.value if tempo.kind is not None else ("expression" if tempo.is_expression else "tempo"),
         first_part.get("id", "P1"),
         measure.get("number", str(measure_index + 1)),
         tempo.text,

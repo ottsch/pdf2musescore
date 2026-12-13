@@ -10,8 +10,15 @@ import pytest
 from pdf2musescore.deps import MUSESCORE, find_tool
 from pdf2musescore.engines.homr_engine import HomrEngine
 from pdf2musescore.exporters.musescore import MuseScoreExporter
-from pdf2musescore.musicxml import merge_files, read_score, set_score_part_instrument, write_musicxml
-from pdf2musescore.tempo import TempoMarking, apply_tempo_marking
+from pdf2musescore.musicxml import (
+    apply_clef_override,
+    merge_files,
+    read_score,
+    sanitize_score,
+    set_score_part_instrument,
+    write_musicxml,
+)
+from pdf2musescore.tempo import MarkingKind, TempoMarking, apply_tempo_marking
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "tests" / "fixtures" / "bach_cello_suite_2.pdf"
@@ -425,3 +432,101 @@ def test_fullscore_repeated_tempo_after_rit_musescore_e2e(shared_rapidocr_reader
         if any("rit." in "".join(st.itertext()).lower() for st in m.findall("./voice/StaffText/text"))
     }
     assert {2, 4, 7, 11, 13, 14}.issubset(rit_bars), f"Missing rit. bars in MuseScore: {sorted(rit_bars)}"
+
+
+def test_musescore_issue59_orphan_grace_pizz_and_clef_override():
+    ms = find_tool(MUSESCORE)
+    if not ms:
+        pytest.skip("MuseScore required")
+
+    raw_xml = """<score-partwise version="4.0">
+      <part-list>
+        <score-part id="P1">
+          <part-name>Violin</part-name>
+          <score-instrument id="P1-I1">
+            <instrument-name>Violin</instrument-name>
+            <instrument-sound>strings.violin</instrument-sound>
+          </score-instrument>
+          <midi-instrument id="P1-I1">
+            <midi-channel>1</midi-channel>
+            <midi-program>41</midi-program>
+          </midi-instrument>
+        </score-part>
+      </part-list>
+      <part id="P1">
+        <measure number="1">
+          <attributes>
+            <divisions>4</divisions>
+            <time><beats>4</beats><beat-type>4</beat-type></time>
+            <clef><sign>G</sign><line>2</line></clef>
+          </attributes>
+          <note>
+            <grace/>
+            <pitch><step>B</step><octave>4</octave></pitch>
+            <voice>1</voice>
+            <type>eighth</type>
+            <notations><slur type="start" number="1"/></notations>
+          </note>
+          <note>
+            <pitch><step>C</step><octave>5</octave></pitch>
+            <duration>16</duration>
+            <voice>1</voice>
+            <type>whole</type>
+            <notations><slur type="stop" number="1"/></notations>
+          </note>
+        </measure>
+        <measure number="2">
+          <attributes>
+            <clef><sign>C</sign><line>3</line></clef>
+          </attributes>
+          <note>
+            <grace/>
+            <pitch><step>D</step><octave>5</octave></pitch>
+            <tie type="start"/>
+            <voice>1</voice>
+            <type>eighth</type>
+            <notations>
+              <slur type="start" number="1"/>
+              <tied type="start"/>
+            </notations>
+          </note>
+        </measure>
+        <measure number="3">
+          <note>
+            <pitch><step>D</step><octave>5</octave></pitch>
+            <duration>16</duration>
+            <tie type="stop"/>
+            <voice>1</voice>
+            <type>whole</type>
+            <notations>
+              <slur type="stop" number="1"/>
+              <tied type="stop"/>
+            </notations>
+          </note>
+        </measure>
+      </part>
+    </score-partwise>"""
+    root = ET.fromstring(raw_xml)
+    assert apply_tempo_marking(root, TempoMarking(text="pizz.", kind=MarkingKind.TECHNIQUE), measure_index=0) is True
+    assert apply_tempo_marking(root, TempoMarking(text="arco", kind=MarkingKind.TECHNIQUE), measure_index=2) is True
+
+    sanitize_score(root)
+    apply_clef_override(root, "treble")
+
+    xml_path = write_musicxml(root, OUT / "issue59_repro.musicxml")
+    mscz_path = MuseScoreExporter(ms).export(xml_path, OUT / "issue59_repro.mscz")
+    assert zipfile.is_zipfile(mscz_path)
+
+    with zipfile.ZipFile(mscz_path) as z:
+        mscx_name = next(n for n in z.namelist() if n.endswith(".mscx"))
+        mscx_txt = z.read(mscx_name).decode("utf-8", errors="replace")
+        mscx_root = ET.fromstring(mscx_txt)
+
+    staff_ms = mscx_root.findall("./Score/Staff")[0].findall("Measure")
+    assert len(staff_ms) == 3
+    assert "pizz." in mscx_txt
+    assert "arco" in mscx_txt
+    assert any("pizz." in "".join(el.itertext()) for el in staff_ms[0].findall(".//text"))
+    assert any("arco" in "".join(el.itertext()) for el in staff_ms[2].findall(".//text"))
+    assert staff_ms[1].findall(".//Clef") == []
+    assert staff_ms[2].findall(".//Clef") == []

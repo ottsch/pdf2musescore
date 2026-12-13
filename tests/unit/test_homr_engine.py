@@ -875,3 +875,289 @@ def test_annotate_standard_page_instruments_detects_midpage_sections_and_resets_
     assert "2. I WILL NOT LEAVE THEE, JESUS" in m3_words
     assert "Andante" in m3_words
     assert len(ms[2].findall("./direction/sound[@tempo]")) == 1
+
+
+def test_annotate_standard_page_fallback_instruments_and_header_precedence(tmp_path):
+    xml = """<score-partwise version="4.0">
+      <part-list>
+        <score-part id="P1">
+          <part-name>Voice</part-name>
+          <score-instrument id="P1-I1"><instrument-name>Voice</instrument-name></score-instrument>
+        </score-part>
+      </part-list>
+      <part id="P1"><measure number="1"><attributes><clef><sign>F</sign><line>4</line></clef></attributes><note/></measure></part>
+    </score-partwise>"""
+    png = tmp_path / "page_fb.png"
+    Image.new("RGB", (1000, 1200), (255, 255, 255)).save(png)
+    ms_rows = [SimpleNamespace(staffs=[_StdStaff(120, 900, 220, 280)])]
+
+    # Page with no running header carries over fallback_instruments=["Violoncello"]
+    x_carry = tmp_path / "carry.musicxml"
+    x_carry.write_text(xml, encoding="utf-8")
+    names_carry = annotate_standard_page_instruments(
+        png,
+        x_carry,
+        ms_rows,
+        margin_ocr_runner=lambda _m: ([], []),
+        header_ocr_runner=lambda _c: ([], []),
+        tempo_ocr_runner=lambda _c: ([], []),
+        rehearsal_ocr_runner=lambda _c: ([], []),
+        section_ocr_runner=lambda _c: ([], []),
+        fallback_instruments=["Violoncello"],
+    )
+    assert names_carry == ["Violoncello"]
+    r_carry = ET.parse(x_carry).getroot()
+    assert r_carry.findtext("./part-list/score-part[@id='P1']/score-instrument/instrument-sound") == "strings.cello"
+
+    # Explicit detected header ("Violin I") must not be overridden by fallback_instruments
+    x_explicit = tmp_path / "explicit.musicxml"
+    x_explicit.write_text(xml, encoding="utf-8")
+    names_explicit = annotate_standard_page_instruments(
+        png,
+        x_explicit,
+        ms_rows,
+        margin_ocr_runner=lambda _m: ([], []),
+        header_ocr_runner=lambda _c: ([[[40, 120], [180, 120], [180, 150], [40, 150]]], ["Violin I"]),
+        tempo_ocr_runner=lambda _c: ([], []),
+        rehearsal_ocr_runner=lambda _c: ([], []),
+        section_ocr_runner=lambda _c: ([], []),
+        fallback_instruments=["Violoncello"],
+    )
+    assert names_explicit == ["Violin I"]
+    r_explicit = ET.parse(x_explicit).getroot()
+    assert r_explicit.findtext("./part-list/score-part[@id='P1']/score-instrument/instrument-sound") == "strings.violin"
+
+
+def test_annotate_standard_page_detects_above_staff_pizz_and_arco(tmp_path):
+    xml = """<score-partwise version="4.0">
+      <part-list>
+        <score-part id="P1"><part-name>Voice</part-name></score-part>
+      </part-list>
+      <part id="P1">
+        <measure number="1"><attributes><clef><sign>G</sign><line>2</line></clef></attributes><note/></measure>
+        <measure number="2"><print new-system="yes"/><note/></measure>
+      </part>
+    </score-partwise>"""
+    xml_path = tmp_path / "above_tech.musicxml"
+    xml_path.write_text(xml, encoding="utf-8")
+    png = tmp_path / "above_tech.png"
+    Image.new("RGB", (1200, 1400), (255, 255, 255)).save(png)
+    ms_rows = [
+        SimpleNamespace(staffs=[_StdStaff(120, 1080, 200, 260)]),
+        SimpleNamespace(staffs=[_StdStaff(120, 1080, 620, 680)]),
+    ]
+
+    def _tempo_ocr(crop):
+        # Sys 0 band has height ~208, Sys 1 above-band has height ~420
+        if crop.shape[0] < 300:
+            return ([[[150, 150], [230, 150], [230, 180], [150, 180]]], ["pizz."])
+        return ([[[150, 320], [230, 320], [230, 350], [150, 350]]], ["arco"])
+
+    annotate_standard_page_instruments(
+        png,
+        xml_path,
+        ms_rows,
+        margin_ocr_runner=lambda _m: ([], []),
+        header_ocr_runner=lambda _c: ([[[40, 90], [180, 90], [180, 120], [40, 120]]], ["Violin"]),
+        tempo_ocr_runner=_tempo_ocr,
+        rehearsal_ocr_runner=lambda _c: ([], []),
+        section_ocr_runner=lambda _c: ([], []),
+    )
+
+    ms = ET.parse(xml_path).getroot().findall("./part/measure")
+    assert ms[0].findtext("./direction/direction-type/words") == "pizz."
+    assert ms[0].find("./direction/sound").get("pizzicato") == "yes"
+    assert ms[1].findtext("./direction/direction-type/words") == "arco"
+    assert ms[1].find("./direction/sound").get("pizzicato") == "no"
+
+
+def test_annotate_standard_page_below_staff_techniques_scoped_to_bowed_strings(tmp_path, monkeypatch):
+    import pdf2musescore.tempo as tempo_mod
+
+    xml = """<score-partwise version="4.0">
+      <part-list>
+        <score-part id="P1"><part-name>Voice</part-name></score-part>
+      </part-list>
+      <part id="P1">
+        <measure number="1"><attributes><clef><sign>G</sign><line>2</line></clef></attributes><note/></measure>
+        <measure number="2"><print new-system="yes"/><note/></measure>
+      </part>
+    </score-partwise>"""
+    png = tmp_path / "below_tech.png"
+    Image.new("RGB", (1200, 1400), (255, 255, 255)).save(png)
+    # Far apart systems: sys0 y=150..210, sys1 y=550..610 (gap=340px)
+    ms_rows = [
+        SimpleNamespace(staffs=[_StdStaff(120, 1080, 150, 210)]),
+        SimpleNamespace(staffs=[_StdStaff(120, 1080, 550, 610)]),
+    ]
+
+    band_calls: list[dict] = []
+    below_calls: list[dict] = []
+    orig_band = tempo_mod.extract_system_band_annotations
+    orig_below = tempo_mod.extract_techniques_below_system
+
+    def _spy_band(*args, **kwargs):
+        band_calls.append({"y_top": args[1], "y_bot": args[2], **kwargs})
+        return orig_band(*args, **kwargs)
+
+    def _spy_below(*args, **kwargs):
+        below_calls.append({"y_top": args[1], "y_bot": args[2], **kwargs})
+        return orig_below(*args, **kwargs)
+
+    monkeypatch.setattr(tempo_mod, "extract_system_band_annotations", _spy_band)
+    monkeypatch.setattr(tempo_mod, "extract_techniques_below_system", _spy_below)
+
+    def _tempo_ocr(crop):
+        h = crop.shape[0]
+        if h > 300:
+            # Inter-system band [204, 556): place "pizz." just below Sys 0 (abs y=240..270 -> crop y=36..66)
+            return ([[[160, 36], [240, 36], [240, 66], [160, 66]]], ["pizz."])
+        if 145 <= h <= 154:
+            # Below-last-system strip [604, 754) (h=150; Sys 0 above-band is [0, 158) h=158): place "arco"
+            return ([[[160, 20], [240, 20], [240, 50], [160, 50]]], ["arco"])
+        return ([], [])
+
+    # 1) Bowed-string part (Violoncello): captures between-system pizz. on Sys 0 and below-last-system arco on Sys 1
+    x_cello = tmp_path / "cello_below.musicxml"
+    x_cello.write_text(xml, encoding="utf-8")
+    annotate_standard_page_instruments(
+        png,
+        x_cello,
+        ms_rows,
+        margin_ocr_runner=lambda _m: ([], []),
+        header_ocr_runner=lambda _c: ([[[40, 70], [200, 70], [200, 100], [40, 100]]], ["Violoncello"]),
+        tempo_ocr_runner=_tempo_ocr,
+        rehearsal_ocr_runner=lambda _c: ([], []),
+        section_ocr_runner=lambda _c: ([], []),
+    )
+    assert len(below_calls) == 1
+    assert band_calls[1]["y_top"] == 204  # prev_bot - 6
+    assert band_calls[1]["prev_sys_bot_y"] == 210
+    ms_cello = ET.parse(x_cello).getroot().findall("./part/measure")
+    assert ms_cello[0].findtext("./direction/direction-type/words") == "pizz."
+    assert ms_cello[0].find("./direction/sound").get("pizzicato") == "yes"
+    assert ms_cello[1].findtext("./direction/direction-type/words") == "arco"
+    assert ms_cello[1].find("./direction/sound").get("pizzicato") == "no"
+
+    # 2) Non-bowed-string part (Trumpet): band_top stays scoped above Sys 1 and below-staff strip is NOT scanned
+    band_calls.clear()
+    below_calls.clear()
+    x_tpt = tmp_path / "trumpet_below.musicxml"
+    x_tpt.write_text(xml, encoding="utf-8")
+    annotate_standard_page_instruments(
+        png,
+        x_tpt,
+        ms_rows,
+        margin_ocr_runner=lambda _m: ([], []),
+        header_ocr_runner=lambda _c: ([[[40, 70], [200, 70], [200, 100], [40, 100]]], ["Trumpet in Bb"]),
+        tempo_ocr_runner=_tempo_ocr,
+        rehearsal_ocr_runner=lambda _c: ([], []),
+        section_ocr_runner=lambda _c: ([], []),
+    )
+    assert below_calls == []
+    assert band_calls[1]["y_top"] > 350
+    assert "prev_sys_bot_y" not in band_calls[1]
+    ms_tpt = ET.parse(x_tpt).getroot().findall("./part/measure")
+    assert ms_tpt[0].findall("./direction") == []
+    assert ms_tpt[1].findall("./direction") == []
+
+
+def test_annotate_standard_page_allow_techniques_gating(tmp_path):
+    xml = """<score-partwise version="4.0">
+      <part-list>
+        <score-part id="P1"><part-name>Voice</part-name></score-part>
+      </part-list>
+      <part id="P1">
+        <measure number="1"><attributes><clef><sign>G</sign><line>2</line></clef></attributes><note/></measure>
+      </part>
+    </score-partwise>"""
+    png = tmp_path / "allow_tech.png"
+    Image.new("RGB", (1000, 600), (255, 255, 255)).save(png)
+    ms_rows = [SimpleNamespace(staffs=[_StdStaff(120, 900, 200, 260)])]
+    pizz_ocr = lambda _c: ([[[150, 150], [230, 150], [230, 180], [150, 180]]], ["pizz."])
+
+    # 1) Explicit non-string part ("Trumpet") suppresses include_techniques
+    x_tpt = tmp_path / "tpt_gate.musicxml"
+    x_tpt.write_text(xml, encoding="utf-8")
+    annotate_standard_page_instruments(
+        png,
+        x_tpt,
+        ms_rows,
+        margin_ocr_runner=lambda _m: ([], []),
+        header_ocr_runner=lambda _c: ([[[40, 90], [190, 90], [190, 120], [40, 120]]], ["Trumpet"]),
+        tempo_ocr_runner=pizz_ocr,
+        rehearsal_ocr_runner=lambda _c: ([], []),
+        section_ocr_runner=lambda _c: ([], []),
+    )
+    assert ET.parse(x_tpt).getroot().findall("./part/measure/direction") == []
+
+    # 2) Unlabeled fallback part (detected[0] is None) allows above-staff pizz.
+    x_fb = tmp_path / "fb_gate.musicxml"
+    x_fb.write_text(xml, encoding="utf-8")
+    annotate_standard_page_instruments(
+        png,
+        x_fb,
+        ms_rows,
+        margin_ocr_runner=lambda _m: ([], []),
+        header_ocr_runner=lambda _c: ([], []),
+        tempo_ocr_runner=pizz_ocr,
+        rehearsal_ocr_runner=lambda _c: ([], []),
+        section_ocr_runner=lambda _c: ([], []),
+    )
+    assert ET.parse(x_fb).getroot().findtext("./part/measure/direction/direction-type/words") == "pizz."
+
+    # 3) Explicit bowed-string part ("Violin") allows above-staff pizz.
+    x_vln = tmp_path / "vln_gate.musicxml"
+    x_vln.write_text(xml, encoding="utf-8")
+    annotate_standard_page_instruments(
+        png,
+        x_vln,
+        ms_rows,
+        margin_ocr_runner=lambda _m: ([], []),
+        header_ocr_runner=lambda _c: ([[[40, 90], [180, 90], [180, 120], [40, 120]]], ["Violin"]),
+        tempo_ocr_runner=pizz_ocr,
+        rehearsal_ocr_runner=lambda _c: ([], []),
+        section_ocr_runner=lambda _c: ([], []),
+    )
+    assert ET.parse(x_vln).getroot().findtext("./part/measure/direction/direction-type/words") == "pizz."
+
+
+def test_annotate_standard_page_expr_min_y_midpoint_clamping(tmp_path):
+    xml = """<score-partwise version="4.0">
+      <part-list>
+        <score-part id="P1"><part-name>Voice</part-name></score-part>
+      </part-list>
+      <part id="P1">
+        <measure number="1"><attributes><clef><sign>G</sign><line>2</line></clef></attributes><note/></measure>
+        <measure number="2"><print new-system="yes"/><note/></measure>
+      </part>
+    </score-partwise>"""
+    xml_path = tmp_path / "midpoint_clamp.musicxml"
+    xml_path.write_text(xml, encoding="utf-8")
+    png = tmp_path / "midpoint_clamp.png"
+    Image.new("RGB", (1200, 800), (255, 255, 255)).save(png)
+    # Sys 0 y=150..210, Sys 1 y=350..410 -> midpoint = 280.
+    # For Sys 1, band_top = 206 (default_band_top ~ 206), and expr_min_y is clamped to 280.
+    ms_rows = [
+        SimpleNamespace(staffs=[_StdStaff(120, 1080, 150, 210)]),
+        SimpleNamespace(staffs=[_StdStaff(120, 1080, 350, 410)]),
+    ]
+
+    def _tempo_ocr(crop):
+        # Sys 1 band starts near y=206; "espress." at crop y=39..64 -> abs y=245..270 (< midpoint 280)
+        if crop.shape[0] < 180:
+            return ([[[160, 39], [280, 39], [280, 64], [160, 64]]], ["espress."])
+        return ([], [])
+
+    annotate_standard_page_instruments(
+        png,
+        xml_path,
+        ms_rows,
+        margin_ocr_runner=lambda _m: ([], []),
+        header_ocr_runner=lambda _c: ([[[40, 70], [180, 70], [180, 100], [40, 100]]], ["Trumpet"]),
+        tempo_ocr_runner=_tempo_ocr,
+        rehearsal_ocr_runner=lambda _c: ([], []),
+        section_ocr_runner=lambda _c: ([], []),
+    )
+    ms = ET.parse(xml_path).getroot().findall("./part/measure")
+    assert ms[1].findall("./direction") == []

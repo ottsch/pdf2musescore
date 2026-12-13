@@ -16,6 +16,7 @@ from pdf2musescore.tempo import (
     classify_expression_kind,
     detect_staff_barlines,
     extract_system_band_annotations,
+    extract_techniques_below_system,
     extract_tempo_markings_in_band,
     map_range_tempos_to_measures,
     map_system_tempos_to_measures,
@@ -702,3 +703,209 @@ def test_map_system_tempos_resets_tracker_at_section_starts():
     assert ms[0].find("./direction/sound").get("tempo") == "72"
     assert ms[1].findall("./direction") == []
     assert ms[2].find("./direction/sound").get("tempo") == "72"
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("pizz.", "pizz."),
+        ("pizz", "pizz."),
+        ("pizz..", "pizz."),
+        ("pizzicato", "pizzicato"),
+        ("ppizz", "pizz."),
+        ("fpizz.", "pizz."),
+        ("sempre pizz.", "sempre pizz."),
+        ("arco", "arco"),
+        ("arco.", "arco"),
+        ("arço", "arco"),
+    ],
+)
+def test_parse_techniques_include_flag_and_canonicalization(raw: str, expected: str):
+    if raw in ("pizz.", "pizzicato", "arco"):
+        assert parse_expression_tokens(raw) == []
+        assert parse_band_line_spans(raw) == []
+
+    tokens = parse_expression_tokens(raw, include_techniques=True)
+    assert tokens == [(expected, 0, len(raw))]
+
+    spans = parse_band_line_spans(raw, include_techniques=True)
+    assert len(spans) == 1
+    tm, s, e = spans[0]
+    assert (s, e) == (0, len(raw))
+    assert tm.text == expected
+    assert tm.kind == MarkingKind.TECHNIQUE
+
+
+def test_apply_tempo_marking_technique_pizz_and_arco():
+    xml = """<score-partwise><part id="P1">
+      <measure number="1"><note/></measure>
+      <measure number="2"><note/></measure>
+    </part></score-partwise>"""
+    root = ET.fromstring(xml)
+
+    pizz = TempoMarking("pizz.", kind=MarkingKind.TECHNIQUE)
+    assert apply_tempo_marking(root, pizz, measure_index=0) is True
+    # Idempotent deduplication on second call
+    assert apply_tempo_marking(root, pizz, measure_index=0) is False
+
+    arco = TempoMarking("arco", kind=MarkingKind.TECHNIQUE)
+    assert apply_tempo_marking(root, arco, measure_index=1) is True
+
+    m1_dirs = root.findall("./part/measure[1]/direction")
+    assert len(m1_dirs) == 1
+    assert m1_dirs[0].get("placement") == "above"
+    w1 = m1_dirs[0].find("./direction-type/words")
+    assert w1 is not None and w1.text == "pizz."
+    assert w1.get("font-style") is None
+    assert m1_dirs[0].find("./sound").get("pizzicato") == "yes"
+
+    m2_dirs = root.findall("./part/measure[2]/direction")
+    assert len(m2_dirs) == 1
+    w2 = m2_dirs[0].find("./direction-type/words")
+    assert w2 is not None and w2.text == "arco"
+    assert w2.get("font-style") is None
+    assert m2_dirs[0].find("./sound").get("pizzicato") == "no"
+
+
+def test_extract_system_band_annotations_prev_system_techniques_and_u_norm():
+    img = np.full((400, 1200, 3), 255, dtype=np.uint8)
+
+    def _ocr(_crop):
+        # Band y_top=100..y_bot=300:
+        # - "pizz." at crop y=25..55 (abs y=125..155, center 140 inside [104, 185]), x=420..500 (center=460)
+        # - "dolce" at crop y=25..55 (abs y=125..155), x=250..320 (non-technique expression -> ignored)
+        # - "Allegro" at crop y=130..160 (abs y=230..260), x=220..320 (above next system)
+        return (
+            [
+                [[420, 25], [500, 25], [500, 55], [420, 55]],
+                [[250, 25], [320, 25], [320, 55], [250, 55]],
+                [[220, 130], [320, 130], [320, 160], [220, 160]],
+            ],
+            ["pizz.", "dolce", "Allegro"],
+        )
+
+    res = extract_system_band_annotations(
+        img,
+        100,
+        300,
+        sys_min_x=200.0,
+        sys_max_x=1000.0,
+        expr_min_y=210,
+        detect_rehearsal=False,
+        tempo_ocr_runner=_ocr,
+        include_techniques=True,
+        prev_sys_bot_y=110,
+        prev_sys_min_x=100.0,
+        prev_sys_max_x=900.0,
+        prev_tech_max_y=185,
+    )
+
+    assert len(res.prev_system_techniques) == 1
+    pt = res.prev_system_techniques[0]
+    assert pt.tempo.text == "pizz."
+    assert pt.tempo.kind == MarkingKind.TECHNIQUE
+    # u_norm must be normalized against prev_sys_min_x=100..900 -> (460 - 100) / 800 = 0.45
+    assert abs(pt.u_norm - 0.45) < 1e-6
+
+    # Not duplicated into next system's tempos, and "dolce" did not leak into prev_system_techniques
+    assert [t.tempo.text for t in res.tempos] == ["Allegro"]
+
+
+def test_extract_techniques_below_system_filters_non_techniques():
+    img = np.full((300, 1000, 3), 255, dtype=np.uint8)
+
+    def _ocr(_crop):
+        return (
+            [
+                [[120, 10], [190, 10], [190, 40], [120, 40]],
+                [[260, 10], [340, 10], [340, 40], [260, 40]],
+                [[420, 10], [500, 10], [500, 40], [420, 40]],
+                [[580, 10], [660, 10], [660, 40], [580, 40]],
+            ],
+            ["pizz.", "dolce", "Allegro", "arco"],
+        )
+
+    hits = extract_techniques_below_system(
+        img,
+        100,
+        180,
+        sys_min_x=100.0,
+        sys_max_x=900.0,
+        tempo_ocr_runner=_ocr,
+    )
+    assert [(h.tempo.text, h.tempo.kind) for h in hits] == [
+        ("pizz.", MarkingKind.TECHNIQUE),
+        ("arco", MarkingKind.TECHNIQUE),
+    ]
+
+
+def test_parse_pizz_pocco_rit_splits_cleanly():
+    raw = "pizz.pocco rit."
+    assert parse_expression_tokens(raw, include_techniques=True) == [
+        ("pizz.", 0, 4),
+        ("poco rit.", 5, 15),
+    ]
+    spans = parse_band_line_spans(raw, include_techniques=True)
+    assert [(tm.text, tm.kind, s, e) for tm, s, e in spans] == [
+        ("pizz.", MarkingKind.TECHNIQUE, 0, 4),
+        ("poco rit.", MarkingKind.TEMPO_MODIFIER, 5, 15),
+    ]
+
+
+def test_extract_tempo_markings_stacked_expression_and_technique_and_tempo_dedup():
+    img = np.full((300, 1000, 3), 255, dtype=np.uint8)
+
+    def _ocr(_crop):
+        return (
+            [
+                # Overlapping X [200..300] at different Y: EXPRESSION + TECHNIQUE must BOTH survive
+                [[200, 20], [300, 20], [300, 50], [200, 50]],
+                [[200, 60], [300, 60], [300, 90], [200, 90]],
+                # Overlapping X [500..650]: two TEMPO boxes must deduplicate to the stronger/lower one
+                [[500, 20], [650, 20], [650, 50], [500, 50]],
+                [[505, 65], [655, 65], [655, 95], [505, 95]],
+            ],
+            ["dolce", "pizz.", "Allegro", "Andante = 80"],
+        )
+
+    hits = extract_tempo_markings_in_band(
+        img,
+        100,
+        240,
+        sys_min_x=100.0,
+        sys_max_x=900.0,
+        ocr_runner=_ocr,
+        include_techniques=True,
+    )
+    assert [(h.tempo.text, h.tempo.kind) for h in hits] == [
+        ("pizz.", MarkingKind.TECHNIQUE),
+        ("dolce", MarkingKind.EXPRESSION),
+        ("Andante", MarkingKind.TEMPO),
+    ]
+
+
+def test_extract_tempo_markings_tempo_min_y_filters_upper_tempo():
+    img = np.full((300, 1000, 3), 255, dtype=np.uint8)
+
+    def _ocr(_crop):
+        # y0=100, tempo_min_y=180:
+        # - "Presto" bottom = 100 + 45 = 145 < 180 -> filtered out
+        # - "Allegro" bottom = 100 + 120 = 220 >= 180 -> kept
+        return (
+            [
+                [[150, 15], [270, 15], [270, 45], [150, 45]],
+                [[150, 90], [270, 90], [270, 120], [150, 120]],
+            ],
+            ["Presto", "Allegro"],
+        )
+
+    hits = extract_tempo_markings_in_band(
+        img,
+        100,
+        260,
+        sys_min_x=100.0,
+        sys_max_x=900.0,
+        ocr_runner=_ocr,
+        tempo_min_y=180,
+    )
+    assert [h.tempo.text for h in hits] == ["Allegro"]

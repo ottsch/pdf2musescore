@@ -101,6 +101,11 @@ def test_is_valid_section_title_filters_non_titles_and_keeps_real_headings():
     assert is_valid_section_title("Alleluia") is False
     assert is_valid_section_title("simile") is False
     assert is_valid_section_title("2nd time only") is False
+    assert is_valid_section_title("arco") is False
+    assert is_valid_section_title("arço") is False
+    assert is_valid_section_title("pizz.") is False
+    assert is_valid_section_title("pizzicato") is False
+    assert is_valid_section_title("sempre pizz.") is False
 
     assert is_valid_section_title("Baritone T.C.", part_names_lower=["", "baritone"]) is False
     assert is_valid_section_title("Baritone", part_names_lower=["baritone"]) is False

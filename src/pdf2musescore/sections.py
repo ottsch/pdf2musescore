@@ -37,7 +37,8 @@ _NON_TITLE_CUE_RE = re.compile(
     r"(?:1st|2nd|first|second)\s+time\s+only|"
     r"dim\.?|cresc\.?|decresc\.?|rall\.?(?:\s+al\s+fine)?|rit\.?(?:\s+al\s+fine)?|"
     r"accel\.?|espr\.?|espress\.?|espressivo|cantabile|dolce|maestoso|"
-    r"legato|staccato|marcato|poco\s+a\s+poco|a\s+tempo|subito"
+    r"legato|staccato|marcato|poco\s+a\s+poco|a\s+tempo|subito|"
+    r"(?:sempre\s+|poc{1,2}o\s+)?(?:pizzicato|pizz\.{0,3}|ar[cç]o\.?)"
     r")[\.\!\:\;]*$",
     re.IGNORECASE,
 )
@@ -170,7 +171,7 @@ def is_valid_section_title(
     if not is_numbered:
         if parse_tempo_text(cleaned) is not None:
             return False
-        if parse_expression_tokens(cleaned):
+        if parse_expression_tokens(cleaned, include_techniques=True):
             return False
 
     part_set = {str(p).strip().lower().rstrip(".:") for p in part_names_lower if p and str(p).strip()}

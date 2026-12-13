@@ -1190,3 +1190,136 @@ def test_sanitize_empty_measure_without_orphan_grace_is_untouched():
     assert [ch.tag for ch in m2_el] == ["barline"]
     assert m2_el.find("note") is None
     assert m2_el.find(".//rest") is None
+
+
+def test_apply_clef_override_clears_mid_score_cue_clefs_and_preserves_staff2():
+    from pdf2musescore.musicxml import apply_clef_override
+
+    xml = """<score-partwise version="4.0">
+      <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+      <part id="P1">
+        <measure number="1">
+          <attributes>
+            <divisions>4</divisions>
+            <staves>2</staves>
+            <clef number="1"><sign>G</sign><line>2</line></clef>
+            <clef number="2"><sign>F</sign><line>4</line></clef>
+          </attributes>
+          <note><pitch><step>C</step><octave>4</octave></pitch><duration>16</duration><staff>1</staff></note>
+        </measure>
+        <measure number="2">
+          <attributes><clef><sign>C</sign><line>3</line></clef></attributes>
+          <note><pitch><step>D</step><octave>4</octave></pitch><duration>16</duration><staff>1</staff></note>
+        </measure>
+        <measure number="3">
+          <attributes>
+            <key><fifths>1</fifths></key>
+            <clef number="1"><sign>C</sign><line>4</line></clef>
+            <clef number="2"><sign>F</sign><line>4</line></clef>
+          </attributes>
+          <note><pitch><step>E</step><octave>4</octave></pitch><duration>16</duration><staff>1</staff></note>
+        </measure>
+        <measure number="4">
+          <attributes><clef number="1"><sign>F</sign><line>4</line></clef></attributes>
+          <note><pitch><step>F</step><octave>4</octave></pitch><duration>16</duration><staff>1</staff></note>
+        </measure>
+      </part>
+    </score-partwise>"""
+    root = ET.fromstring(xml)
+    apply_clef_override(root, "alto")
+
+    measures = root.findall("./part/measure")
+    # Measure 1 keeps ONE primary clef set to alto (C/3) and preserves staff 2 bass clef (F/4)
+    m1_clefs = measures[0].findall("./attributes/clef")
+    assert [(c.get("number"), c.findtext("sign"), c.findtext("line")) for c in m1_clefs] == [
+        ("1", "C", "3"),
+        ("2", "F", "4"),
+    ]
+    # Measure 2 & Measure 4 mid-score primary cue clefs removed and empty <attributes> pruned
+    assert measures[1].findall("attributes") == []
+    assert measures[3].findall("attributes") == []
+    # Measure 3 primary C4 cue clef removed while <key> and <clef number="2"> remain intact
+    m3_attrs = measures[2].findall("attributes")
+    assert len(m3_attrs) == 1
+    assert m3_attrs[0].findtext("./key/fifths") == "1"
+    m3_clefs = m3_attrs[0].findall("clef")
+    assert [(c.get("number"), c.findtext("sign"), c.findtext("line")) for c in m3_clefs] == [
+        ("2", "F", "4"),
+    ]
+
+
+def test_sanitize_orphan_grace_grand_staff_cursor_cases():
+    # (a) Staff 1 has only orphan grace and Staff 2 has pitched notes before any backup:
+    # cursor is +48 after Staff 2's pitched note -> <backup>48</backup> inserted before Staff 1 rest.
+    m_staff1_orphan = (
+        _grace("C", 5, voice=1, staff=1)
+        + _pitched("C", 3, 48, voice=5, staff=2)
+        + '<barline location="right"><bar-style>light-heavy</bar-style></barline>'
+    )
+    root_a = sanitize_score(_score(m_staff1_orphan))
+    ch_a = list(root_a.find("./part/measure"))
+    # children: attributes, staff2 pitched note, backup(48), staff1 whole-measure rest, barline
+    assert ch_a[-3].tag == "backup"
+    assert ch_a[-3].findtext("duration") == "48"
+    assert ch_a[-2].tag == "note"
+    assert ch_a[-2].find("rest").get("measure") == "yes"
+    assert ch_a[-2].findtext("staff") == "1"
+    assert ch_a[-2].findtext("voice") == "1"
+    assert ch_a[-1].tag == "barline"
+
+    # (b) Staff 1 has pitched notes + pre-existing <backup>48</backup> + Staff 2 orphan grace only:
+    # cursor is 48 - 48 == 0 -> NO duplicate <backup> emitted before Staff 2 rest.
+    m_staff2_with_backup = (
+        _pitched("C", 5, 48, voice=1, staff=1)
+        + "<backup><duration>48</duration></backup>"
+        + _grace("E", 3, voice=5, staff=2)
+        + '<barline location="right"><bar-style>light-heavy</bar-style></barline>'
+    )
+    root_b = sanitize_score(_score(m_staff2_with_backup))
+    measure_b = root_b.find("./part/measure")
+    assert len(measure_b.findall("backup")) == 1
+    ch_b = list(measure_b)
+    assert ch_b[-3].tag == "backup"
+    assert ch_b[-2].tag == "note"
+    assert ch_b[-2].find("rest").get("measure") == "yes"
+    assert ch_b[-2].findtext("staff") == "2"
+    assert ch_b[-2].findtext("voice") == "5"
+    assert ch_b[-1].tag == "barline"
+
+
+def test_apply_clef_override_prunes_emptied_m1_attributes_and_inserts_before_transpose():
+    from pdf2musescore.musicxml import apply_clef_override
+
+    # (a) Emptied second <attributes> in Measure 1 is pruned when duplicate primary clef is removed
+    xml_dup_m1 = """<score-partwise version="4.0">
+      <part id="P1">
+        <measure number="1">
+          <attributes><divisions>4</divisions><clef><sign>G</sign><line>2</line></clef></attributes>
+          <attributes><clef number="1"><sign>F</sign><line>4</line></clef></attributes>
+          <note><pitch><step>C</step><octave>4</octave></pitch><duration>16</duration></note>
+        </measure>
+      </part>
+    </score-partwise>"""
+    r_dup = apply_clef_override(ET.fromstring(xml_dup_m1), "bass")
+    m1_attrs = r_dup.findall("./part/measure/attributes")
+    assert len(m1_attrs) == 1
+    assert m1_attrs[0].findtext("./clef/sign") == "F"
+    assert m1_attrs[0].findtext("./clef/line") == "4"
+
+    # (b) Newly created <clef> in Measure 1 is inserted before <transpose>
+    xml_no_clef = """<score-partwise version="4.0">
+      <part id="P1">
+        <measure number="1">
+          <attributes>
+            <divisions>4</divisions>
+            <transpose><chromatic>-2</chromatic></transpose>
+          </attributes>
+          <note><pitch><step>C</step><octave>4</octave></pitch><duration>16</duration></note>
+        </measure>
+      </part>
+    </score-partwise>"""
+    r_tr = apply_clef_override(ET.fromstring(xml_no_clef), "treble")
+    attr_tags = [ch.tag for ch in r_tr.find("./part/measure/attributes")]
+    assert attr_tags == ["divisions", "clef", "transpose"]
+    assert r_tr.findtext("./part/measure/attributes/clef/sign") == "G"
+    assert r_tr.findtext("./part/measure/attributes/clef/line") == "2"

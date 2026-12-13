@@ -132,3 +132,56 @@ def test_export_passes_creationflags_on_windows_and_omits_elsewhere(src, tmp_pat
     monkeypatch.setattr(ms_mod.sys, "platform", "linux")
     MuseScoreExporter("M.exe", runner=run).export(src, dst)
     assert "creationflags" not in recorded[-1]
+
+
+@pytest.mark.parametrize(
+    "log_lines,expected_detail",
+    [
+        (
+            [
+                "2026-12-01 | INFO  | main | starting MuseScore",
+                "2026-12-01 | ERROR | generic | generic failure",
+                "2026-12-01 | ERROR | ConsoleApp | err: some problem",
+                "2026-12-01 | ERROR | ConsoleApp | failed convert, code 1",
+                "2026-12-01 | ERROR | notationreader | malformed beam element",
+                "2026-12-01 | ERROR | generic | trailing generic error",
+            ],
+            "malformed beam element",
+        ),
+        (
+            [
+                "2026-12-01 | ERROR | importmxml | invalid measure duration",
+                "2026-12-01 | ERROR | ConsoleApp | failed convert, code 2",
+            ],
+            "invalid measure duration",
+        ),
+        (
+            [
+                "2026-12-01 | ERROR | other | err: generic err",
+                "2026-12-01 | ERROR | ConsoleApp | failed convert, error 3",
+                "2026-12-01 | ERROR | other | plain trailing error",
+            ],
+            "failed convert, error 3",
+        ),
+        (
+            [
+                "2026-12-01 | ERROR | other | plain error",
+                "2026-12-01 | ERROR | other | err: specific error code",
+            ],
+            "err: specific error code",
+        ),
+        (
+            [
+                "2026-12-01 | ERROR | other | fallback generic error",
+            ],
+            "fallback generic error",
+        ),
+    ],
+)
+def test_log_error_rank_precedence(tmp_path, log_lines, expected_detail):
+    from pdf2musescore.exporters.musescore import _read_recent_musescore_error
+
+    log_dir = tmp_path / "ms_logs"
+    log_dir.mkdir()
+    (log_dir / "MuseScore_261201_120002.log").write_text("\n".join(log_lines) + "\n", encoding="utf-8")
+    assert _read_recent_musescore_error(0.0, log_dir=log_dir) == expected_detail
