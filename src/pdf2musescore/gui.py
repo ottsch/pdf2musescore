@@ -2884,7 +2884,7 @@ class App(ttk.Frame):
                 ki_inner,
                 text=(
                     "✦  Before sending, click View Known Issues — missed repeats, D.C./Coda, "
-                    "8va, hairpins, fermatas, and 1-line drums are already documented or fixed for a coming update."
+                    "8va, hairpins, fermatas, small-print cue notes, and 1-line drums are already documented or fixed for a coming update."
                 ),
                 font=(self._ui_font, 9, "bold"),
                 anchor="w",

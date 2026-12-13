@@ -73,7 +73,7 @@ Notice how `pdf2musescore` preserves the **bass clef, D minor key signature (B�
 - **Drop a PDF or Phone Photo & Pick Pages Visually:** Drag and drop PDFs or photos (`.png`, `.jpg`, `.webp`, `.bmp`, `.tif`) straight onto the window. Multi-page PDFs show a live page preview (`◀` / `▶` or `←` / `→`) so you can click **Pick / Include page** or type ranges like `2-3, 5`.
 - **One-Click Scan Presets for Real Paper:** Choose **Clean PDF** (`400` DPI; `500` DPI in Full Score), **Faded Scan** (darkens light photocopies and straightens crooked pages), or **Phone Photo** (removes camera shadows and straightens tilted shots).
 - **Built-In Transpose, Clef & Instrument Fixes:** Expand **Instrument, Clef & Transpose** to step notes and key signatures up or down (`−` / `+` half-steps with musical hints like `+2 (Up M2 · B♭)`), while **Advanced AI & Layout Settings** and the **Activity Log** (with **All / Warnings / Errors** filter buttons) stay tucked away unless you want them.
-- **Clean Import into MuseScore 4:** Automatically fixes unclosed slurs, incomplete triplets, overlapping dynamics, multi-voice timing, and extra PDF line breaks so MuseScore 4 opens your score cleanly without error popups — even in folders with Hebrew or accented names.
+- **Clean Import into MuseScore 4:** Automatically fixes unclosed slurs, chorded/incomplete triplets, orphan grace notes, overlapping dynamics, multi-voice timing, and extra PDF line breaks so MuseScore 4 opens your score cleanly without error popups — even in folders with Hebrew or accented names.
 - **Helpful In-App Guide & Easy Feedback:** Press `F1` (or click **✦ Tips & Limits**) anytime for a plain-English guide, or click **Feedback** in the bottom corner to report a tricky page without needing a GitHub account. *(Under the hood, powered locally by `homr` 0.7+, `RapidOCR`, and `musicxml-instruments`.)*
 
 ---
@@ -82,19 +82,19 @@ Notice how `pdf2musescore` preserves the **bass clef, D minor key signature (B�
 
 Music-reading AI saves hours of typing notes by hand. Here is a plain-English look at what works great right now, what is skipped, and what is already solved for an upcoming update:
 
-- **Works best on:** **5-line printed staves** (clean PDFs, solo & piano parts, songbooks, **Multiple Parts (Batch)** folders, and band or orchestra scores in **Full Score (Conductor)** mode), notes, rhythms, beams, ties, slurs, dynamics (`p`, `mf`, `f`), clefs, key/time signatures, automatic instrument sounds & transpositions, song/section titles, printed tempo markings, and rehearsal letters (`[A]`, `[B]`) — plus light photocopies (**Faded Scan**) and clear camera shots (**Phone Photo**).
+- **Works best on:** **5-line printed staves** (clean PDFs, solo & piano parts, songbooks, **Multiple Parts (Batch)** folders, and band or orchestra scores in **Full Score (Conductor)** mode), notes, rhythms, beams, ties, slurs, dynamics (`p`, `mf`, `f`), clefs, key/time signatures, automatic instrument sounds & transpositions, song/section titles, printed tempo markings, expressions (`rit.`, `espr.`), string `pizz.`/`arco`, and rehearsal letters (`[A]`, `[B]`) — plus light photocopies (**Faded Scan**) and clear camera shots (**Phone Photo**).
 - **Skipped for now (easy to add in MuseScore afterward)** — *if your sheet music has any of the markings below, don't worry: the rest of your score still converts normally, and only those specific symbols are left out for now:*
   - **Single-line percussion staves** — 1-line drum parts (like Bass Drum, Cymbals, or Tam-tam) are skipped; standard 5-line drum & mallet staves still convert
   - **`D.C.` / `Coda` jumps & `%` bar-repeat signs** — road-map jump markings (`D.C.`, `D.S.`, Segno `𝄋`, Coda `𝄌`) and `%` *"repeat previous bar"* signs are skipped during scanning
   - **Hairpins** — crescendo (`<`) and decrescendo (`>`) wedges are safely ignored during scanning and take seconds to add in MuseScore
-  - **Fermatas / pauses** — hold/pause signs above notes are skipped without changing your notes or rhythm
+  - **Barline fermatas & ornaments** — fermatas/pauses over barlines and ornaments (trills, turns) are skipped without changing your notes or rhythm
   - **Handwritten sheet music** — handwritten manuscripts and blurry, dark photos cannot be read reliably yet
 - **✨ Coming soon (already fixed for an upcoming update)** — *good news: these known quirks are already solved in the next version of our music-reading engine and will arrive automatically in a future update (no need to report them):*
   - **Missed repeat signs (`||:` / `:||`) & extra blank bar at endings** — repeat bars (especially opening `||:` repeats at the start of a line) are often ignored today, or occasionally add an extra blank bar at repeats / 1st & 2nd endings; both are already retrained and fixed for the next update
   - **`8va` / `8vb` octave lines** — dashed *"play an octave higher or lower"* lines and octave clefs
   - **Unusual meters & multi-bar rest counts** — time signatures like `4/2` (currently sometimes read as `4/4`) and exact bar numbers on long multi-measure rests
   - **Courtesy accidentals, full chord ties & cover pages** — reminder accidentals, ties across all notes of a chord, and automatic skipping of title/text pages in songbooks
-- **Quick expectations:** Dense full scores may still need minor touch-ups in MuseScore 4 after import (such as two instruments sharing one staff, trills/ornaments, or very high ledger-line chords). Open this guide anytime inside the app via **✦ Tips & Limits** (`F1`).
+- **Quick expectations:** Dense full scores may still need minor touch-ups in MuseScore 4 after import (such as two instruments sharing one staff, trills/ornaments, or very high ledger-line chords). Small-print cue notes in solo parts are read as normal notes — pick your part's main **Clef** under **Instrument, Clef & Transpose** to clear mid-part cue clef changes! Open this guide anytime inside the app via **✦ Tips & Limits** (`F1`).
 
 ---
 
@@ -103,11 +103,11 @@ Music-reading AI saves hours of typing notes by hand. Here is a plain-English lo
 ### Option 1 — Microsoft Store *(Recommended)*
 - Install **[PDF2MuseScore from the Microsoft Store](https://apps.microsoft.com/detail/9N6NCBWM3BHT)** (supports **Windows 10 Home and upwards & Windows 11**, 64-bit).
 - **Microsoft-signed:** Installs with **zero Windows SmartScreen warnings** and updates automatically through the Microsoft Store.
-- On first launch, the app downloads the open-source `homr` and `RapidOCR` ONNX AI models once (~180 MB) and caches them locally in `%LOCALAPPDATA%\pdf2musescore\models`.
+- `RapidOCR` text-recognition weights are **bundled offline** inside the app (zero external `RapidOCR`/`modelscope.cn` downloads); on first launch, **only** the open-source `homr` ONNX AI weights (`~150 MB`) are downloaded once from SHA-256-verified GitHub Releases and cached locally in `%LOCALAPPDATA%\pdf2musescore\models`.
 
 ### Option 2 — Standalone GitHub Installer (`.exe`)
 - Download **`pdf2musescore-<version>-setup-x64.exe`** from the **[Latest GitHub Release](https://github.com/tomermayost/pdf2musescore/releases/latest)** (or browse [All Releases](https://github.com/tomermayost/pdf2musescore/releases)).
-- During setup, the installer downloads the `homr` and `RapidOCR` ONNX AI models once (~180 MB) into `%LOCALAPPDATA%\pdf2musescore\models` (with automatic startup fallback for offline installs). Built-in update checks verify installer downloads against `SHA256SUMS.txt`.
+- `RapidOCR` weights are **bundled offline** inside the compact `~97 MB` standalone installer (zero external `RapidOCR`/`modelscope.cn` downloads); during setup (with automatic startup fallback for offline installs), **only** the `homr` ONNX AI weights (`~150 MB`) are downloaded once from SHA-256-verified GitHub Releases into `%LOCALAPPDATA%\pdf2musescore\models`. Built-in update checks verify installer downloads against `SHA256SUMS.txt`.
 - **Windows SmartScreen note:** Standalone GitHub `.exe` releases are currently **unsigned** (see [Code Signing, Trust & Privacy Policy](#code-signing-trust--privacy-policy)), so Windows SmartScreen may show *"Windows protected your PC"*. For zero SmartScreen warnings, install via **Option 1 (Microsoft Store)**, or click **More info** → **Run anyway** after verifying the checksum/provenance below.
 
 ### Quick Start
@@ -155,7 +155,7 @@ All parameters are accessible in **Score Setup** (hover over any label or contro
 |---|---|---|---|
 | **Score Mode** | `Single Part` | `Single Part`, `Multiple Parts (Batch)`, `Full Score (Conductor)` | Choose **Single Part** for one score/part, **Multiple Parts (Batch)** to queue multiple files (*Separate Files* or *Combine into One Part*), or **Full Score (Conductor)** for multi-staff band/orchestral conductor scores. |
 | **Transpose (Half-Steps)** (`transpose_semitones`) | `0` | `0` (original), `+2` (B♭ Trumpet/Clarinet/Tenor Sax), `-12` / `+12` (±1 octave) | Available in **Single Part** / **Batch** modes inside **Instrument, Clef & Transpose**. Transposes notes and key signatures by `-24` to `+24` semitones. |
-| **Clef** (`clef_override`) | `auto` | `auto`, `treble`, `bass`, `alto`, `tenor` | Available in **Single Part** / **Batch** modes inside **Instrument, Clef & Transpose**. Overrides misread clefs when needed. |
+| **Clef** (`clef_override`) | `auto` | `auto`, `treble`, `bass`, `alto`, `tenor` | Available in **Single Part** / **Batch** modes inside **Instrument, Clef & Transpose**. Overrides misread clefs and clears mid-part cue clef flips across the score. |
 | **Instrument** (`instrument_name`) | `auto` | `auto`, `Piano`, `Trombone`, `Violin`, `Flute`, `Trumpet`, `Cello` | Available in **Single Part** / **Batch** modes inside **Instrument, Clef & Transpose**. Sets part name and MIDI playback sound in MuseScore. |
 | **Keep Original Line Breaks** (`keep_line_breaks`) | `False` | `Off` (auto-flow), `On` (lock to PDF) | When off *(recommended)*, removes forced PDF line/page breaks so MuseScore flows measures naturally (while still keeping detected multi-piece section breaks). |
 
@@ -223,8 +223,8 @@ Outputs in `tmp/dist/`:
 - **Privacy Policy:** PDF rendering, `homr` AI recognition, RapidOCR, and MuseScore export run 100% locally on your PC — your sheet music is never uploaded automatically. Network access is strictly limited to:
   1. **Startup Update Check:** A read-only HTTPS check against GitHub Releases to notify if a newer version exists (sends zero user data, fails quietly offline, disableable via `check_updates = false` or `PDF2MSCZ_CHECK_UPDATES=false`).
   2. **Explicit Update Action:** Downloading the SHA-256-verified GitHub installer in standalone builds (or opening the official Microsoft Store page in Store MSIX builds) only when you click **Yes**.
-  3. **One-Time AI Model Download:** Downloading open-source `homr` and `RapidOCR` ONNX model weights once into `%LOCALAPPDATA%\pdf2musescore\models`.
-  4. **Opt-In Diagnostic Bug Reports & Feedback:** Sent via our Cloudflare Worker proxy (`bug_report_url`) **only** when you review the locally redacted preview (with usernames, folders, and filenames scrubbed) and click **Send Bug Report** / **Send Feedback**. If — and only if — you explicitly tick the optional debug-file attachment box to help reproduce a conversion issue, that file is routed to a private maintainer triage vault and automatically deleted after 14 days. Set `bug_report_url = ""` to disable Worker submissions completely.
+  3. **One-Time AI Model Download:** `RapidOCR` weights are **bundled offline** inside the app (`~97 MB` standalone installer, zero external `RapidOCR`/`modelscope.cn` downloads); **only** the open-source `homr` ONNX weights (`~150 MB`) are downloaded once on first launch from SHA-256-verified GitHub Releases into `%LOCALAPPDATA%\pdf2musescore\models`.
+  4. **Opt-In Diagnostic Bug Reports & Feedback:** Sent via our Cloudflare Worker proxy (`bug_report_url`) **only** when you review the locally redacted preview (with usernames, folders, and filenames scrubbed) and click **Send Bug Report** / **Send Feedback**. Source-file attachment is never offered on model-download or tool-installation errors; if — and only if — you explicitly tick the optional debug-file attachment box to help reproduce a conversion issue, that file is routed to a private maintainer triage vault and automatically deleted after 14 days. Set `bug_report_url = ""` to disable Worker submissions completely.
 
 ---
 

@@ -702,7 +702,7 @@ def capture_ui_screenshots(
     return dark_out, light_out
 
 
-_STORE_LISTING_COPY = """=== MICROSOFT STORE PARTNER CENTER LISTING COPY (PDF2MuseScore v0.7.2) ===
+_STORE_LISTING_COPY = """=== MICROSOFT STORE PARTNER CENTER LISTING COPY (PDF2MuseScore v0.7.3) ===
 
 --- SHORT DESCRIPTION ---
 Convert sheet music PDFs & photos into editable MuseScore 4 (.mscz) and MusicXML scores — 100% free, local AI, no account or page limits.
@@ -710,7 +710,7 @@ Convert sheet music PDFs & photos into editable MuseScore 4 (.mscz) and MusicXML
 --- FULL DESCRIPTION ---
 PDF2MuseScore converts printed sheet music PDFs, multi-file batches, faded photocopies, and smartphone photos (.png, .jpg, .webp, .bmp, .tif) into editable MuseScore 4 (.mscz) and MusicXML (.musicxml) scores — running 100% locally on your Windows PC with no account, no cloud uploads, and no page limits.
 
-Powered by the open-source homr deep-learning optical music recognition engine, RapidOCR, and musicxml-instruments, PDF2MuseScore offers three tailored score modes: Single Part (crisp 400 DPI default with multi-piece section detection), Multiple Parts (Batch — export separate files or combine into one score), and Full Score (Conductor) mode with native-scale barline-chunked OMR for dense 20-35+ staff band and orchestral scores. It recognizes notes, slurs, ties, tied accidentals, repeats & voltas, beams, dynamics, compound meters, tempo markings, rehearsal marks, expression text, mid-page section titles, and percussion staves while sanitizing slurs, tuplets, dynamics collisions, multi-voice measures, and forced line breaks so MuseScore 4 imports cleanly.
+Powered by the open-source homr deep-learning optical music recognition engine, RapidOCR, and musicxml-instruments, PDF2MuseScore offers three tailored score modes: Single Part (crisp 400 DPI default with multi-piece section detection), Multiple Parts (Batch — export separate files or combine into one score), and Full Score (Conductor) mode with native-scale barline-chunked OMR for dense 20-35+ staff band and orchestral scores. It recognizes notes, slurs, ties, tied accidentals, repeats & voltas, beams, dynamics, compound meters, tempo markings, rehearsal marks, expression text (rit., espr.), string pizz./arco playback, mid-page section titles, and percussion staves while sanitizing slurs, chorded 3:2 tuplets, orphan grace notes, dynamics collisions, multi-voice measures, and forced line breaks so MuseScore 4 imports cleanly.
 
 Key highlights:
 • Three workflows: Single Part, Multiple Parts (Batch — Separate Files or Combine into One Part), and Full Score (Conductor)
@@ -731,13 +731,13 @@ Open source under GNU AGPL-3.0-or-later (source code: https://github.com/tomerma
 3. Drag & drop PDFs or photos (.png, .jpg, .webp, .bmp, .tif) at crisp 400-500 DPI with page preview
 4. Preserves repeats, voltas, mid-piece tempo changes, section titles, & boxed/unboxed rehearsal marks
 5. Pre-export Instrument, Clef & Transpose overrides with live musical interval hints
-6. Direct .mscz and .musicxml export with MuseScore 4 slur, 3:2 tuplet, and dynamics sanitization
+6. Direct .mscz and .musicxml export with MuseScore 4 slur, chorded 3:2 tuplet, & grace-note sanitization
 
 --- WHAT'S NEW IN THIS VERSION ---
-• Fixed Windows SSL certificate verification errors on fresh Windows 10/11 PCs during first-launch AI model downloads (#52) using native Windows CryptoAPI truststore with an automatic Mozilla CA (certifi) fallback.
-• Clearer troubleshooting guidance if an antivirus HTTPS scanner, system clock, or corporate proxy blocks secure GitHub downloads.
-• Includes all v0.7.1 fixes: bundled offline RapidOCR weights (zero external modelscope.cn requests), SHA-256-verified GitHub Releases model downloads, and smoother first-launch download progress/cancellation.
-• Includes all v0.7.0 features: Multiple Parts (Batch) mode, 400 DPI defaults, mid-page section titles, synchronized Full Score repeats/voltas, and keyless Timpani preservation.
+• Added bowed-string pizz./arco detection & playback (#59) and expanded Italian tempo/expression & double-period abbreviation support (#61).
+• Fixed chorded 3:2 tuplets (#51), trailing orphan grace notes (#59), and mid-part cue clef override deduplication (#59) for cleaner MuseScore 4 imports.
+• Improved Microsoft Store stability and privacy: survived cross-volume file replacement (WinError 17, #53), added GitHub API rate-limit updater fallback (#56), hid winget console during MuseScore setup (#58), and updated Known Issues & docs (#57, #64).
+• Includes all v0.7.2 & v0.7.1 fixes: Windows CryptoAPI SSL verification (#52), bundled offline RapidOCR weights (zero external modelscope.cn requests), and SHA-256-verified GitHub Releases model downloads.
 """
 
 

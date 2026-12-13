@@ -127,7 +127,7 @@ def test_landing_page_html_seo_assets_and_constraints() -> None:
     assert {"SoftwareApplication", "FAQPage"}.issubset(set(jsonld_by_type))
 
     ld = jsonld_by_type["SoftwareApplication"]
-    assert ld["softwareVersion"] == "0.7.2"
+    assert ld["softwareVersion"] == "0.7.3"
     assert "PDF2MuseScore" in ld["alternateName"]
     assert "https://github.com/tomermayost/pdf2musescore" in ld["sameAs"]
     assert "https://apps.microsoft.com/detail/9N6NCBWM3BHT" in ld["sameAs"]
@@ -192,7 +192,8 @@ def test_landing_page_html_seo_assets_and_constraints() -> None:
     assert "rehearsal" in html_text.lower()
     assert "tempo" in html_text.lower()
     assert "Feedback" in html_text
-    assert "~85 MB" in html_text
+    assert "~97 MB" in html_text
+    assert "~150 MB" in html_text
     assert "~105 MB" not in html_text
     assert "preparing a Microsoft-signed" not in html_text
     assert "submitted for Store review" not in html_text
@@ -215,6 +216,7 @@ def test_landing_page_html_seo_assets_and_constraints() -> None:
         "d.c.",
         "extra blank bar",
         "8va",
+        "cue notes",
         "quick expectations",
     ):
         assert token in low_html, f"Missing '{token}' in docs/index.html"

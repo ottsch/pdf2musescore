@@ -85,7 +85,8 @@ def get_guide_content() -> GuideContent:
                 title="Instruments, transpose & tempo",
                 detail=(
                     "Automatic instrument sounds & transpositions, song/section titles, "
-                    "printed tempo markings, and rehearsal letters ([A], [B])."
+                    "printed tempo markings, expressions (rit., espr.), string pizz./arco, "
+                    "and rehearsal letters ([A], [B])."
                 ),
             ),
             GuideItem(
@@ -130,9 +131,10 @@ def get_guide_content() -> GuideContent:
                 ),
             ),
             GuideItem(
-                title="Fermatas / pauses",
+                title="Barline fermatas & ornaments",
                 detail=(
-                    "Hold/pause signs above notes are skipped without changing your notes or rhythm."
+                    "Fermatas / pauses over barlines and ornaments (trills, turns) "
+                    "are skipped without changing your notes or rhythm."
                 ),
             ),
             GuideItem(
@@ -194,7 +196,9 @@ def get_guide_content() -> GuideContent:
         expectations_text=(
             "Dense full scores may still need minor touch-ups in MuseScore 4 after import "
             "(such as two instruments sharing one staff, trills/ornaments, or very high ledger-line chords). "
-            "Tip: try 1–2 pages first using the Pages box!"
+            "Small-print cue notes in solo parts are read as normal notes — pick your part's main Clef "
+            "under Instrument, Clef & Transpose to clear mid-part cue clef changes! "
+            "Tip: try 1–2 pages first using the Pages box."
         ),
         full_score_banner_text=FULL_SCORE_BANNER_TEXT,
     )

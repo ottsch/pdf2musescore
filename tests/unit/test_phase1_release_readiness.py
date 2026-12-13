@@ -190,8 +190,8 @@ def test_generate_store_screenshots_and_cli_with_stub(root, tmp_path: Path, monk
     assert copy_file.is_file()
     copy_text = copy_file.read_text(encoding="utf-8")
     assert "RapidOCR" in copy_text and "Full Score (Conductor)" in copy_text
-    assert "Multiple Parts (Batch)" in copy_text
-    assert "v0.7.2" in copy_text
+    assert "Multiple Parts (Batch —" in copy_text
+    assert "v0.7.3" in copy_text
 
     monkeypatch.setattr(gm, "_capture_window_image", fake_grab)
     cli_dir = tmp_path / "store_cli"
@@ -355,7 +355,7 @@ def test_release_workflow_and_issue_templates() -> None:
 def test_version_and_documentation_suite_consistency() -> None:
     from pdf2musescore import __version__
 
-    assert __version__ == "0.7.2"
+    assert __version__ == "0.7.3"
 
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert pyproject["project"]["version"] == __version__

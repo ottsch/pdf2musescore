@@ -4,6 +4,22 @@ All notable changes to **PDF to MuseScore** (`pdf2musescore`) are documented in 
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.3] - 2026-12-13
+
+### Added
+- **Bowed-String `pizz.` / `arco` Detection & Playback (#59):** Added RapidOCR detection and MusicXML playback switching for `pizzicato` / `pizz.` and `arco` markings on string staves.
+- **Expanded Italian Tempo & Part Abbreviation Lexicon (#61):** Normalized double-period part abbreviations (`Viol. I.`) and expanded Italian expression/tempo recognition (including `espr.` / `espressivo`, `tranq.`, and related markings).
+
+### Fixed
+- **Chorded 3:2 Triplet Sanitization (#51, #55):** Fixed MuseScore 4 import errors caused by chorded or incomplete 3:2 tuplet groups in generated MusicXML.
+- **Orphan Grace Notes, Clef Override Deduplication & Startup Log Filtering (#59):** Sanitized trailing orphan grace notes that broke MuseScore 4 export, deduplicated `clef_override` across mid-part cue clef flips, and filtered noisy startup logs.
+- **Microsoft Store Cross-Volume File Replace (`WinError 17`) (#53, #54):** Handled cross-device moves cleanly when replacing files across volumes on Store/MSIX installs.
+- **GitHub API Rate-Limit Updater Fallback & Test Isolation (#56):** Added HTTPS `/releases/latest` redirect fallback when the GitHub API returns `403`/`429` rate limits (enforcing allowlisted hosts and `SHA256SUMS.txt` verification) and prevented GUI flashes during unit tests.
+- **Silent `winget` Install, Failure Logging & Privacy Minimization (#58):** Hid the `winget` console window during MuseScore 4 installation, improved stdout failure logging, and disabled source-PDF attachment on `InstallError` and `ToolNotFoundError` diagnostic reports.
+- **SEO, Documentation & In-App Known Issues Alignment (#57, #64):** Targeted `"PDF to MusicXML"` in `docs/index.html` and `README.md`, clarified bundled offline `RapidOCR` weights and `~150 MB` `homr` downloads (`~97 MB` installer), and aligned `ui_guide.py` / `gui.py` Known Issues with barline fermatas/ornaments and cue-note **Clef** guidance.
+
+---
+
 ## [0.7.2] - 2026-12-09
 
 ### Fixed
@@ -93,6 +109,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 - Initial public Windows desktop release converting printed sheet-music PDFs to `.mscz` and `.musicxml` locally on CPU via `homr`.
 
+[0.7.3]: https://github.com/tomermayost/pdf2musescore/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/tomermayost/pdf2musescore/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/tomermayost/pdf2musescore/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/tomermayost/pdf2musescore/compare/v0.6.0...v0.7.0

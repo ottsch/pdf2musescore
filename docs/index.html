@@ -38,7 +38,7 @@
     "applicationCategory": "MultimediaApplication",
     "applicationSubCategory": "Optical Music Recognition",
     "description": "Free AI PDF to MusicXML converter for Windows. Offline optical music recognition (OMR) turns sheet music PDFs and photos into editable MusicXML and MuseScore 4 (.mscz) scores using local homr AI.",
-    "softwareVersion": "0.7.2",
+    "softwareVersion": "0.7.3",
     "softwareRequirements": "Windows 10 or Windows 11 (64-bit), x86-64 CPU with AVX2 & SSE4.2, 4 GB RAM minimum (8 GB recommended)",
     "license": "https://www.gnu.org/licenses/agpl-3.0.en.html",
     "url": "https://tomermayost.github.io/pdf2musescore/",
@@ -55,8 +55,8 @@
       "Converts PDFs and sheet music photos (.png, .jpg, .webp, .bmp, .tif) at crisp 400 DPI (500 DPI in Full Score) with drag and drop",
       "Single Part, Multiple Parts (Batch — separate files or combined), and Full Score (Conductor) modes with native-scale barline-chunked OMR",
       "Automatic instrument & Section String resolution via musicxml-instruments, keyless Timpani preservation, and repeat/volta/barline synchronization",
-      "Mid-page section/piece title detection, barline-aware mid-piece OCR tempo tracking, boxed/unboxed rehearsal marks, and expression text (rit., tranq.)",
-      "Direct .mscz and MusicXML (.musicxml) export with MuseScore 4 sanitization (slurs, 3:2 tuplets, dynamics collisions, percussion cleanup, and multi-voice measures)"
+      "Mid-page section/piece title detection, barline-aware mid-piece OCR tempo tracking, boxed/unboxed rehearsal marks, expression text (rit., espr., tranq.), and bowed-string pizz./arco playback",
+      "Direct .mscz and MusicXML (.musicxml) export with MuseScore 4 sanitization (slurs, chorded 3:2 tuplets, orphan grace notes, dynamics collisions, percussion cleanup, and multi-voice measures)"
     ],
     "sameAs": [
       "https://github.com/tomermayost/pdf2musescore",
@@ -92,7 +92,7 @@
         "name": "Does PDF to MuseScore upload my sheet music anywhere?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "No. All PDF rendering and AI music recognition runs 100% locally on your CPU. Network requests are strictly limited to downloading the open-source homr and RapidOCR ONNX model weights once into your local cache, a silent read-only GitHub Releases update check (disableable via check_updates = false), and opt-in Feedback reports when you explicitly review the redacted preview and click Send (with optional user-checked debug attachments stored in a private vault and auto-deleted after 14 days)."
+          "text": "No. All PDF rendering and AI music recognition runs 100% locally on your CPU. RapidOCR text-recognition weights are bundled offline inside the app; network requests are strictly limited to downloading only the open-source homr music-recognition ONNX model weights (~150 MB) once from SHA-256-verified GitHub Releases into your local cache, a silent read-only GitHub Releases update check (disableable via check_updates = false), and opt-in Feedback reports when you explicitly review the redacted preview and click Send (with optional user-checked debug attachments stored in a private vault and auto-deleted after 14 days)."
         }
       },
       {
@@ -113,10 +113,10 @@
       },
       {
         "@type": "Question",
-        "name": "How are the ~180 MB AI models downloaded?",
+        "name": "How are the ~150 MB AI models downloaded?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "To keep the Windows installer compact (~85 MB), the open-source homr and RapidOCR neural network weights (~180 MB) are downloaded once during installation (or automatically in the background when the app starts if missing, such as in offline installs or Microsoft Store builds) and cached locally for offline use afterward."
+          "text": "RapidOCR text-recognition weights are bundled offline inside the app (~97 MB compact standalone Windows installer, zero external RapidOCR downloads). Only the open-source homr music-recognition neural network weights (~150 MB) are downloaded once on first launch from SHA-256-verified GitHub Releases (or during setup) and cached locally for offline use afterward."
         }
       },
       {
@@ -330,11 +330,11 @@
           </article>
           <article class="card">
             <h3>Easy Transpose, Tempo &amp; Rehearsal Marks</h3>
-            <p>Open <strong>Instrument, Clef &amp; Transpose</strong> to step notes up or down (with helpful musical hints like <code>+2 (Up M2 · B♭)</code>), while printed tempo changes, expressions (<code>rit.</code>), and rehearsal letters (<code>[A]</code>, <code>[B]</code>) carry right over.</p>
+            <p>Open <strong>Instrument, Clef &amp; Transpose</strong> to step notes up or down (with helpful musical hints like <code>+2 (Up M2 · B♭)</code>), while printed tempo changes, expressions (<code>rit.</code>, <code>espr.</code>), string <code>pizz.</code>/<code>arco</code>, and rehearsal letters (<code>[A]</code>, <code>[B]</code>) carry right over.</p>
           </article>
           <article class="card">
             <h3>Opens Cleanly in MuseScore 4</h3>
-            <p>Automatically cleans up unclosed slurs, triplets, overlapping dynamics, compound meters (<code>12/8</code>, <code>6/4</code>), and drum staves so your score opens in MuseScore 4 ready to play and edit.</p>
+            <p>Automatically cleans up unclosed slurs, chorded/incomplete triplets, orphan grace notes, overlapping dynamics, compound meters (<code>12/8</code>, <code>6/4</code>), and drum staves so your score opens in MuseScore 4 ready to play and edit.</p>
           </article>
           <article class="card">
             <h3>100% Private on Your PC &amp; Helpful Guide</h3>
@@ -446,7 +446,7 @@
             <ul class="expect-list">
               <li><strong>5-line printed staves</strong> — clean PDFs, solo &amp; piano parts, songbooks, <strong>Multiple Parts (Batch)</strong> folders, and band or orchestra scores in <strong>Full Score (Conductor)</strong> mode</li>
               <li><strong>Everyday music notation</strong> — notes, rhythms, beams, ties, slurs, dynamics (<code>p</code>, <code>mf</code>, <code>f</code>), clefs, and key/time signatures</li>
-              <li><strong>Instruments, transpose &amp; tempo</strong> — automatic instrument sounds &amp; transpositions, song/section titles, printed tempo markings, and rehearsal marks / letters (<code>[A]</code>, <code>[B]</code>)</li>
+              <li><strong>Instruments, transpose &amp; tempo</strong> — automatic instrument sounds &amp; transpositions, song/section titles, printed tempo markings, expressions (<code>rit.</code>, <code>espr.</code>), string <code>pizz.</code>/<code>arco</code>, and rehearsal marks / letters (<code>[A]</code>, <code>[B]</code>)</li>
               <li><strong>Scan presets for real paper</strong> — <strong>Clean PDF</strong> (sharp 400 DPI; 500 DPI in Full Score), <strong>Faded Scan</strong> for light photocopies, and <strong>Phone Photo</strong> for clear camera shots</li>
             </ul>
           </article>
@@ -461,7 +461,7 @@
               <li><strong>Single-line percussion staves</strong> — 1-line drum parts (like Bass Drum, Cymbals, or Tam-tam) are skipped; standard 5-line drum &amp; mallet staves still convert</li>
               <li><strong>D.C. / Coda jumps &amp; <code>%</code> bar-repeat signs</strong> — road-map jumps (<code>D.C.</code>, <code>D.S.</code>, Segno, Coda) and <code>%</code> repeat-previous-bar signs are skipped during scanning</li>
               <li><strong>Hairpins</strong> — crescendo (<code>&lt;</code>) and decrescendo (<code>&gt;</code>) wedges are safely ignored during scanning and take seconds to add in MuseScore</li>
-              <li><strong>Fermatas / pauses</strong> — hold/pause signs above notes are skipped without changing your notes or rhythm</li>
+              <li><strong>Barline fermatas &amp; ornaments</strong> — fermatas / pauses over barlines and ornaments (trills, turns) are skipped without changing your notes or rhythm</li>
               <li><strong>Handwritten sheet music</strong> — handwritten manuscripts and blurry, dark photos cannot be read reliably yet</li>
             </ul>
           </article>
@@ -482,7 +482,7 @@
         </article>
 
         <div class="expectations-note">
-          <strong>Quick expectations:</strong> Dense full scores may still need minor touch-ups in MuseScore 4 after import (such as two instruments sharing one staff, trills/ornaments, or very high ledger-line chords). Open this guide anytime inside the app via <strong>✦ Tips &amp; Limits</strong> (<code>F1</code>).
+          <strong>Quick expectations:</strong> Dense full scores may still need minor touch-ups in MuseScore 4 after import (such as two instruments sharing one staff, trills/ornaments, or very high ledger-line chords). Small-print cue notes in solo parts are read as normal notes — pick your part's main <strong>Clef</strong> under <strong>Instrument, Clef &amp; Transpose</strong> to clear mid-part cue clef changes! Open this guide anytime inside the app via <strong>✦ Tips &amp; Limits</strong> (<code>F1</code>).
         </div>
       </div>
     </section>
@@ -505,7 +505,7 @@
           <details class="faq-item">
             <summary>Does PDF to MuseScore upload my sheet music anywhere?</summary>
             <div class="faq-body">
-              No. All PDF rendering and AI music recognition runs <strong>100% locally on your CPU</strong>. Network requests are strictly limited to downloading the open-source <code>homr</code> and <code>RapidOCR</code> ONNX model weights once during installation (or automatically on startup if missing), a silent read-only check against GitHub Releases for newer app versions (disableable via <code>check_updates = false</code>), and opt-in <strong>Feedback</strong> reports when you explicitly review the redacted preview and click Send (if you optionally tick the debug-file box to help reproduce an issue, that file goes to a private triage vault and auto-deletes after 14 days).
+              No. All PDF rendering and AI music recognition runs <strong>100% locally on your CPU</strong>. <code>RapidOCR</code> text-recognition weights are bundled offline inside the app; network requests are strictly limited to downloading only the open-source <code>homr</code> music-recognition ONNX model weights (~150 MB) once from SHA-256-verified GitHub Releases on first launch (or during setup), a silent read-only check against GitHub Releases for newer app versions (disableable via <code>check_updates = false</code>), and opt-in <strong>Feedback</strong> reports when you explicitly review the redacted preview and click Send (if you optionally tick the debug-file box to help reproduce an issue, that file goes to a private triage vault and auto-deletes after 14 days).
             </div>
           </details>
 
@@ -526,9 +526,9 @@ gh attestation verify .\pdf2musescore-&lt;version&gt;-setup-x64.exe --repo tomer
           </details>
 
           <details class="faq-item">
-            <summary>How are the ~180 MB AI models downloaded?</summary>
+            <summary>How are the ~150 MB AI models downloaded?</summary>
             <div class="faq-body">
-              To keep the Windows installer compact (~85 MB), the open-source <code>homr</code> and <code>RapidOCR</code> neural network weights (~180 MB) are downloaded once during installation (or automatically in the background when the app starts if missing, such as in offline installs or Microsoft Store builds) and cached locally for offline use afterward.
+              <code>RapidOCR</code> text-recognition weights are bundled offline inside the app (~97 MB compact standalone Windows installer, zero external <code>RapidOCR</code> downloads). Only the open-source <code>homr</code> music-recognition neural network weights (~150 MB) are downloaded once on first launch from SHA-256-verified GitHub Releases (or during setup) and cached locally for offline use afterward.
             </div>
           </details>
 

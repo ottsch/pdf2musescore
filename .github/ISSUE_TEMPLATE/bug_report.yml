@@ -11,8 +11,8 @@ body:
     id: app_version
     attributes:
       label: App Version
-      description: Shown in the window title bar (e.g. `0.7.2 (homr 0.7.1)`)
-      placeholder: "0.7.2"
+      description: Shown in the window title bar (e.g. `0.7.3 (homr 0.7.1)`)
+      placeholder: "0.7.3"
     validations:
       required: true
   - type: input

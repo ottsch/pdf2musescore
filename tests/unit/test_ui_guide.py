@@ -34,6 +34,7 @@ def test_guide_content_covers_all_required_points_and_reassurance() -> None:
         "transpositions",
         "tempo markings",
         "rehearsal",
+        "pizz.",
         "400 dpi",
         "faded scan",
         "phone photo",
@@ -61,6 +62,7 @@ def test_guide_content_covers_all_required_points_and_reassurance() -> None:
 
     exp_blob = content.expectations_text.lower()
     assert "dense full scores" in exp_blob
+    assert "cue notes" in exp_blob
     assert "minor touch-ups" in exp_blob
     assert "musescore 4" in exp_blob
 

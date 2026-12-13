@@ -7,7 +7,7 @@ This document describes the internal architecture, conversion pipelines, module 
 ## 1. Design Principles
 
 1. **100% Local AI Inference:** All PDF rendering (`pypdfium2`), image preprocessing (`OpenCV` / `Pillow`), optical music recognition (`homr` ONNX Runtime), text recognition (`RapidOCR`), MusicXML post-processing, and `.mscz` export (`MuseScore 4` CLI) run strictly offline on the user's CPU.
-2. **Deterministic Musical Post-Processing:** Raw OMR output is systematically sanitized and reconciled (slurs, tuplets, dynamics collisions, multi-voice durations, repeat/volta synchronization, key-signature consensus, keyless Timpani/percussion rules, and tempo state tracking) so MuseScore 4 opens every generated file without corruption warnings.
+2. **Deterministic Musical Post-Processing:** Raw OMR output is systematically sanitized and reconciled (slurs, chorded 3:2 tuplets, orphan grace notes, dynamics collisions, multi-voice durations, repeat/volta synchronization, key-signature consensus, keyless Timpani/percussion rules, bowed-string `pizz.`/`arco` playback, and tempo state tracking) so MuseScore 4 opens every generated file without corruption warnings.
 3. **Zero Silent Telemetry:** Crash/error reports and user feedback are strictly opt-in, locally redacted of user paths and filenames before preview, and routed through a stateless Cloudflare Worker with zero embedded client secrets.
 4. **Dual-Channel Windows Distribution:** One codebase produces both a **Microsoft Store MSIX** package (sandbox-aware, Store-updated, Microsoft-signed) and a **Standalone Inno Setup `.exe`** installer (with SHA-256-verified GitHub Release update checks).
 
@@ -128,7 +128,7 @@ pdf2musescore/
   - `homr` ONNX weights (and fallback RapidOCR weights in dev/source runs) are downloaded over HTTPS from allowlisted GitHub Releases hosts (`models-v1` mirror) with per-hop redirect host validation and exact byte-size + SHA-256 verification before atomic promotion into `%LOCALAPPDATA%\pdf2musescore\models\`.
 - **Privacy-Preserving Crash & Feedback Pipeline (`bug_report.py` + `workers/`):**
   - Unhandled exceptions and native faults (`faulthandler`) are recorded locally in `crash.log`.
-  - Reports are **never** sent automatically. When a user opens the **Feedback** / diagnostic dialog, paths (`C:\Users\<name>\...`, UNC/drive score paths), usernames, score filenames, URL credentials/sensitive query parameters, and `Bearer`/`Basic` tokens are scrubbed locally and shown in a full transparent preview before submission. Source-file attachment is automatically disabled for `ModelDownloadError` reports.
+  - Reports are **never** sent automatically. When a user opens the **Feedback** / diagnostic dialog, paths (`C:\Users\<name>\...`, UNC/drive score paths), usernames, score filenames, URL credentials/sensitive query parameters, and `Bearer`/`Basic` tokens are scrubbed locally and shown in a full transparent preview before submission. Source-file attachment is automatically disabled for `ModelDownloadError`, `InstallError`, and `ToolNotFoundError` reports.
   - Optional source-file debug attachments require explicit user opt-in and are uploaded via a separate minimal-scope GitHub App to a **private** triage repository (`pdf2musescore-triage`) as daily draft release assets that auto-delete after 14 days.
 
 ---
