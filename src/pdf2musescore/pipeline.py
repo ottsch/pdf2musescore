@@ -234,8 +234,16 @@ def _map_conversion_error(
             is_user_error=True,
         )
     if isinstance(exc, InstallError):
+        if getattr(exc, "cancelled", False):
+            return ConversionError(
+                "Installing MuseScore was cancelled. Click Convert again and approve the Windows installer prompt, install MuseScore 4 from musescore.org, or save as MusicXML (.musicxml).",
+                detail,
+                stage=stage,
+                staged_musicxml=staged_musicxml,
+                is_user_error=True,
+            )
         return ConversionError(
-            "Installing MuseScore failed. Check your internet connection and try again.",
+            "Installing MuseScore failed. Check your internet connection, install MuseScore 4 directly from musescore.org, or save as MusicXML (.musicxml).",
             detail,
             stage=stage,
             staged_musicxml=staged_musicxml,

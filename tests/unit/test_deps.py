@@ -1,3 +1,4 @@
+import logging
 import subprocess
 from pathlib import Path
 
@@ -98,3 +99,130 @@ def test_ensure_installed_but_missing(monkeypatch):
     monkeypatch.setattr(deps.shutil, "which", lambda e: None)
     with pytest.raises(InstallError):
         ensure_tool(MUSESCORE, confirm=lambda m: True, runner=lambda c, **k: _cp(0), search_dirs=[])
+
+
+def test_winget_passes_creationflags_and_timeout(monkeypatch):
+    recorded: list[dict] = []
+
+    def fake_runner(cmd, **kwargs):
+        recorded.append(kwargs)
+        return _cp(0)
+
+    monkeypatch.setattr(deps.sys, "platform", "win32")
+    monkeypatch.setattr(deps.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    assert install_with_winget(MUSESCORE, fake_runner) is True
+    assert recorded[-1]["creationflags"] == subprocess.CREATE_NO_WINDOW
+    assert recorded[-1]["timeout"] == deps.WINGET_TIMEOUT_SEC
+    assert recorded[-1]["encoding"] == "utf-8"
+    assert recorded[-1]["errors"] == "replace"
+
+    monkeypatch.setattr(deps.sys, "platform", "linux")
+    assert install_with_winget(MUSESCORE, fake_runner) is True
+    assert "creationflags" not in recorded[-1]
+    assert recorded[-1]["timeout"] == deps.WINGET_TIMEOUT_SEC
+    assert recorded[-1]["encoding"] == "utf-8"
+    assert recorded[-1]["errors"] == "replace"
+
+
+def test_winget_timeout_handling(monkeypatch, caplog):
+    monkeypatch.setattr(deps.shutil, "which", lambda e: None)
+
+    def timeout_runner(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs["timeout"])
+
+    with caplog.at_level(logging.WARNING, logger=deps.log.name):
+        assert install_with_winget(MUSESCORE, timeout_runner) is False
+    assert any("timed out" in rec.message for rec in caplog.records)
+
+    with pytest.raises(InstallError) as exc_info:
+        ensure_tool(
+            MUSESCORE,
+            confirm=lambda m: True,
+            runner=timeout_runner,
+            search_dirs=[],
+            allow_winget=True,
+        )
+    assert exc_info.value.returncode is None
+    assert exc_info.value.cancelled is False
+    assert "timed out" in exc_info.value.output_tail
+
+
+def test_winget_oserror_handling(monkeypatch, caplog):
+    monkeypatch.setattr(deps.shutil, "which", lambda e: None)
+
+    def blocked_runner(cmd, **kwargs):
+        raise PermissionError("blocked")
+
+    with caplog.at_level(logging.WARNING, logger=deps.log.name):
+        assert install_with_winget(MUSESCORE, blocked_runner) is False
+    assert any("winget launch failed" in rec.message and "blocked" in rec.message for rec in caplog.records)
+
+    with pytest.raises(InstallError) as exc_info:
+        ensure_tool(
+            MUSESCORE,
+            confirm=lambda m: True,
+            runner=blocked_runner,
+            search_dirs=[],
+            allow_winget=True,
+        )
+    assert exc_info.value.returncode is None
+    assert exc_info.value.cancelled is False
+    assert "blocked" in exc_info.value.output_tail
+
+
+def test_clean_winget_output_and_failure_logging(caplog):
+    noisy_stdout = "-\r\\\r|\r/\r   \r██████▒▒▒▒░░░░\rDownloading MuseScore\rInstaller failed with error\r"
+    noisy_stderr = "▏▎▍▌▋▊▉\nFatal elevation error\n"
+    cleaned = deps._clean_winget_output(noisy_stdout, noisy_stderr)
+    assert cleaned == "Downloading MuseScore | Installer failed with error | Fatal elevation error"
+    assert deps._clean_winget_output(noisy_stdout, noisy_stderr, max_lines=0) == ""
+    assert deps._clean_winget_output("", None) == ""
+
+    many_lines = "\n".join(f"line-{i}" for i in range(1, 13))
+    truncated = deps._clean_winget_output(many_lines, None)
+    assert truncated == " | ".join(f"line-{i}" for i in range(3, 13))
+
+    with caplog.at_level(logging.WARNING, logger=deps.log.name):
+        ok = install_with_winget(
+            MUSESCORE,
+            lambda cmd, **k: _cp(3221225786, out=noisy_stdout, err=noisy_stderr),
+        )
+    assert ok is False
+    warnings = [rec.getMessage() for rec in caplog.records if rec.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert "0xC000013A" in warnings[0]
+    assert "Installer failed with error" in warnings[0]
+    assert "Fatal elevation error" in warnings[0]
+    assert "██████" not in warnings[0]
+
+
+@pytest.mark.parametrize(
+    "returncode,expected_cancelled",
+    [
+        (3221225786, True),
+        (1602, True),
+        (1223, True),
+        (2147943623, True),
+        (-2147023673, True),
+        (1, False),
+    ],
+)
+def test_ensure_install_cancelled_vs_failed(monkeypatch, returncode: int, expected_cancelled: bool):
+    monkeypatch.setattr(deps.shutil, "which", lambda e: None)
+    with pytest.raises(InstallError) as exc_info:
+        ensure_tool(
+            MUSESCORE,
+            confirm=lambda m: True,
+            runner=lambda c, **k: _cp(returncode, out="-\rInstall aborted\r", err="details"),
+            search_dirs=[],
+            allow_winget=True,
+        )
+    assert exc_info.value.returncode == returncode
+    assert exc_info.value.cancelled is expected_cancelled
+    assert exc_info.value.output_tail == "Install aborted | details"
+
+
+def test_format_exit_code():
+    assert deps._format_exit_code(1) == "1"
+    assert deps._format_exit_code(3221225786) == "3221225786 (0xC000013A)"
+    assert deps._format_exit_code(-1073741510) == "-1073741510 (0xC000013A)"

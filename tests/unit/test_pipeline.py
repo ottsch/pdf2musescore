@@ -755,3 +755,30 @@ def test_map_model_download_error_enospc_permission_and_network() -> None:
     assert "ssl certificate" in err_ssl.user_message.lower()
     assert "system clock" in err_ssl.user_message.lower()
 
+
+def test_map_install_error_cancelled_and_failed() -> None:
+    from pdf2musescore.deps import InstallError
+    from pdf2musescore.pipeline import ConversionError, _map_conversion_error
+
+    cancelled_err = _map_conversion_error(
+        InstallError("Could not install MuseScore", returncode=3221225786, cancelled=True),
+        "InstallError: Could not install MuseScore",
+        "Installing MuseScore",
+    )
+    assert isinstance(cancelled_err, ConversionError)
+    assert cancelled_err.is_user_error is True
+    assert "cancelled" in cancelled_err.user_message.lower()
+    assert "musescore.org" in cancelled_err.user_message
+    assert ".musicxml" in cancelled_err.user_message
+
+    failed_err = _map_conversion_error(
+        InstallError("Could not install MuseScore", returncode=1, cancelled=False),
+        "InstallError: Could not install MuseScore",
+        "Installing MuseScore",
+    )
+    assert isinstance(failed_err, ConversionError)
+    assert failed_err.is_user_error is False
+    assert "Installing" in failed_err.user_message
+    assert "musescore.org" in failed_err.user_message
+    assert ".musicxml" in failed_err.user_message
+

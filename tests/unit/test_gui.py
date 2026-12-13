@@ -2314,3 +2314,41 @@ def test_conftest_blocks_live_updater_calls_when_check_updates_enabled(root, tmp
         assert live_calls == []
     finally:
         close_app(app)
+
+
+@pytest.mark.parametrize(
+    "error_type,error_detail,stage",
+    [
+        ("InstallError", "InstallError: Could not install MuseScore", "Installing MuseScore"),
+        ("ToolNotFoundError", "ToolNotFoundError: MuseScore is required", "Checking MuseScore"),
+    ],
+)
+def test_show_error_dialog_hides_source_attachment_for_install_and_tool_not_found(
+    root, calls, tmp_path, error_type: str, error_detail: str, stage: str
+) -> None:
+    from pdf2musescore.bug_report import collect_bug_report
+
+    sample_pdf = tmp_path / "sonata.pdf"
+    sample_pdf.write_bytes(b"%PDF-1.4\n%fake\n")
+
+    app = make_app(
+        root,
+        calls,
+        tmp_path,
+        bug_report_url="https://bugs.example.workers.dev/report",
+    )
+    try:
+        report = collect_bug_report(
+            user_message="MuseScore setup could not be completed.",
+            error_detail=error_detail,
+            error_type=error_type,
+            stage=stage,
+            source_path=sample_pdf,
+        )
+        app._show_error_dialog(report, is_crash=False)
+        popup = app._error_popup
+        assert popup is not None and popup.winfo_exists()
+        assert popup.include_source_var.get() is False
+        assert popup.include_source_card is None
+    finally:
+        close_app(app)

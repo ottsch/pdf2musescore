@@ -105,6 +105,9 @@ MSCZ_TYPE = ("MuseScore file", "*.mscz")
 XML_TYPE = ("MusicXML file", "*.musicxml")
 GITHUB_REPO_URL = "https://github.com/tomermayost/pdf2musescore"
 _SUPPORTED_IMAGE_GLOB = "*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff"
+_NO_SOURCE_ATTACHMENT_ERROR_TYPES = frozenset(
+    {"ModelDownloadError", "InstallError", "ToolNotFoundError"}
+)
 
 PAGES_TOOLTIP = (
     "Which Pages to Convert  (Default: all pages)\n"
@@ -2940,7 +2943,7 @@ class App(ttk.Frame):
         candidate_source = (
             report.source_path
             if (
-                report.error_type != "ModelDownloadError"
+                report.error_type not in _NO_SOURCE_ATTACHMENT_ERROR_TYPES
                 and report.source_path is not None
                 and report.source_path.is_file()
                 and is_supported_input(report.source_path)
