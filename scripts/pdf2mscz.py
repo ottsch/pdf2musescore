@@ -24,7 +24,7 @@ import shutil
 import sys
 from pathlib import Path
 
-WRAPPER_VERSION = "1.0.1"
+WRAPPER_VERSION = "1.0.2"
 SUPPORTED_INPUT_EXTS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 FORMATS = ("musicxml", "mscz")
 # linux musescore binary names upstream's auto-detection doesn't know about
@@ -37,6 +37,9 @@ def disable_onnx_telemetry() -> None:
     mobile.events.data.microsoft.com in some builds. conversion is local;
     opt out before anything imports the pipeline. best-effort: older
     onnxruntime without the toggle just proceeds."""
+    # env var first: it propagates to any subprocess the pipeline spawns,
+    # which a disable_telemetry_events() call in this process would not.
+    os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
     try:
         import onnxruntime
 

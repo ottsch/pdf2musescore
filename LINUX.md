@@ -75,6 +75,7 @@ execs the flatpak.
 
 ONNX Runtime (Microsoft), which homr runs on, ships usage telemetry to
 `mobile.events.data.microsoft.com` in some builds. The wrapper calls
+`ORT_DISABLE_TELEMETRY=1` (propagates to pipeline subprocesses) and calls
 `onnxruntime.disable_telemetry_events()` before importing the pipeline, so
 conversion stays local. The only network traffic is the first-run model
 download.
