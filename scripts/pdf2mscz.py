@@ -13,6 +13,7 @@ Examples:
     pdf2mscz part1.pdf part2.pdf -o converted/
     pdf2mscz part1.pdf part2.pdf --combine -o whole.musicxml
     pdf2mscz conductor.pdf --full-score --format mscz --musescore-path /usr/bin/mscore
+    pdf2mscz hymn.pdf --grand-staff       # satb/grand-staff page, see --help
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ import shutil
 import sys
 from pathlib import Path
 
-WRAPPER_VERSION = "1.0.2"
+WRAPPER_VERSION = "1.1.0"
 SUPPORTED_INPUT_EXTS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 FORMATS = ("musicxml", "mscz")
 # linux musescore binary names upstream's auto-detection doesn't know about
@@ -70,7 +71,9 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=(
             "First run downloads AI models (~180 MB) into ~/.cache/pdf2musescore/models. "
             "Environment: PDF2MSCZ_MUSESCORE_PATH, PDF2MSCZ_MODELS_DIR, PDF2MSCZ_WORK_DIR, "
-            "PDF2MSCZ_LOG_DIR override the defaults."
+            "PDF2MSCZ_LOG_DIR override the defaults. "
+            "--grand-staff post-processes satb/grand-staff pages, whose staves "
+            "upstream concatenates sequentially, into one two-staff part."
         ),
     )
     p.add_argument("inputs", nargs="*", type=Path, metavar="INPUT",
@@ -97,6 +100,13 @@ def build_parser() -> argparse.ArgumentParser:
                    help='instrument name/playback sound, e.g. Piano, Cello, "Tenor Sax" (default: auto)')
     p.add_argument("--full-score", action="store_true",
                    help="conductor/full-score mode for multi-staff orchestral scores (single input only)")
+    p.add_argument("--grand-staff", action="store_true",
+                   help="satb/grand-staff pages: upstream concatenates the staves "
+                        "sequentially (treble system, then bass system, ...); merge the "
+                        "alternating clef blocks back into one two-staff part. "
+                        "MusicXML only, not with --full-score. If the output doesn't "
+                        "match the alternating pattern it is left untouched and the "
+                        "exit code is 1")
     p.add_argument("--combine", action="store_true",
                    help="batch: chain all inputs into one combined part instead of separate files")
     p.add_argument("--keep-line-breaks", action="store_true",
@@ -290,9 +300,363 @@ def single_output(args: argparse.Namespace, fmt: str) -> Path:
     return args.output
 
 
+
+class GrandStaffError(ValueError):
+    """--grand-staff structure mismatch; output is left untouched."""
+
+
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def _children(elem, name: str) -> list:
+    return [c for c in elem if _local(c.tag) == name]
+
+
+def _child(elem, name: str):
+    for c in elem:
+        if _local(c.tag) == name:
+            return c
+    return None
+
+
+def _text(elem, name: str) -> str | None:
+    c = _child(elem, name)
+    return c.text.strip() if c is not None and c.text else None
+
+
+def _voice_durations(measure) -> dict[str, int]:
+    """Duration sum per voice; chord/grace notes don't advance time."""
+    sums: dict[str, int] = {}
+    for note in _children(measure, "note"):
+        if _child(note, "chord") is not None or _child(note, "grace") is not None:
+            continue
+        dur = _text(note, "duration")
+        if dur is None:
+            raise GrandStaffError("note without duration; cannot verify measure timing")
+        voice = _text(note, "voice") or "1"
+        sums[voice] = sums.get(voice, 0) + int(dur)
+    return sums
+
+
+def _cursor_end(measure) -> int:
+    """Where the musicxml cursor ends up after this measure's content."""
+    pos = 0
+    for elem in measure:
+        name = _local(elem.tag)
+        if name == "note":
+            if _child(elem, "chord") is None and _child(elem, "grace") is None:
+                pos += int(_text(elem, "duration") or 0)
+        elif name == "backup":
+            pos -= int(_text(elem, "duration") or 0)
+        elif name == "forward":
+            pos += int(_text(elem, "duration") or 0)
+    return pos
+
+
+def merge_grand_staff_file(path: Path) -> dict:
+    """Merge sequentially-concatenated grand-staff blocks in a musicxml file.
+
+    Upstream default mode reads a grand-staff page staff by staff, producing
+    one part whose measures alternate treble block / bass block with clef
+    flips. This pairs consecutive blocks into systems and rewrites the part
+    as two staves (treble voices on staff 1, bass voices renumbered onto
+    staff 2). A trailing unpaired block (e.g. a single-staff piece sharing
+    the page) is appended as continuation measures of the same part, so it
+    still plays after the grand staff instead of simultaneously with it,
+    which a second part would do.
+
+    Raises GrandStaffError, leaving the file untouched, if the structure
+    doesn't match: not a single part, blocks not alternating G/F clefs,
+    paired blocks with different measure counts, paired measures with
+    different durations, inconsistent divisions, or already multi-staff.
+    The merged result is validated (note count, per-voice duration sums)
+    before the file is replaced atomically.
+    """
+    import copy
+    import xml.etree.ElementTree as ET
+
+    tree = ET.parse(path)
+    root = tree.getroot()
+    ns = root.tag[1:].split("}")[0] if root.tag.startswith("{") else ""
+    if ns:
+        ET.register_namespace("", ns)
+
+    def qn(name: str) -> str:
+        return f"{{{ns}}}{name}" if ns else name
+
+    def make(name: str, text: str | None = None, **attrib):
+        elem = ET.Element(qn(name), attrib)
+        if text is not None:
+            elem.text = text
+        return elem
+
+    if _local(root.tag) != "score-partwise":
+        raise GrandStaffError(f"expected score-partwise musicxml, got {_local(root.tag)}")
+    parts = _children(root, "part")
+    if len(parts) != 1:
+        raise GrandStaffError(f"expected a single part, found {len(parts)}")
+    part = parts[0]
+    measures = _children(part, "measure")
+    if not measures:
+        raise GrandStaffError("part has no measures")
+    notes_before = len([n for m in measures for n in _children(m, "note")])
+
+    # upstream sometimes aligns a clean grand-staff page itself; that's the
+    # desired end state, so it's a successful no-op, not a mismatch
+    first_staves = None
+    for attrs in _children(measures[0], "attributes"):
+        first_staves = _text(attrs, "staves") or first_staves
+    staffs_used = {_text(n, "staff") for m in measures for n in _children(m, "note")}
+    if first_staves is not None and int(first_staves) >= 2 and {"1", "2"} <= staffs_used:
+        return {"already": True, "systems": 0, "measures": len(measures),
+                "trailing_measures": 0, "notes": notes_before}
+
+    # split into clef blocks; a block starts where the clef sign changes
+    blocks: list[tuple[str, list]] = []
+    divisions: str | None = None
+    for measure in measures:
+        for attrs in _children(measure, "attributes"):
+            div = _text(attrs, "divisions")
+            if div is not None:
+                if divisions is None:
+                    divisions = div
+                elif div != divisions:
+                    raise GrandStaffError("divisions change mid-score; refusing to merge")
+            staves = _text(attrs, "staves")
+            if staves is not None and staves != "1":
+                raise GrandStaffError("already multi-staff; nothing to merge")
+        for note in _children(measure, "note"):
+            staff = _text(note, "staff")
+            if staff is not None and staff != "1":
+                raise GrandStaffError("notes already on multiple staves; nothing to merge")
+        clefs = [c for a in _children(measure, "attributes") for c in _children(a, "clef")]
+        sign = _text(clefs[0], "sign") if clefs else None
+        if sign is not None and (not blocks or sign != blocks[-1][0]):
+            blocks.append((sign, [measure]))
+        elif blocks:
+            blocks[-1][1].append(measure)
+        else:
+            raise GrandStaffError("first measure has no clef; cannot identify staff blocks")
+    signs = [sign for sign, _ in blocks]
+    if len(blocks) < 2 or signs != ["G" if i % 2 == 0 else "F" for i in range(len(blocks))]:
+        raise GrandStaffError(
+            f"clef blocks don't alternate treble/bass (found {'/'.join(signs) or 'none'}); "
+            "not a concatenated grand staff"
+        )
+    pairs = [(blocks[i][1], blocks[i + 1][1]) for i in range(0, len(blocks) - 1, 2)]
+    trailing = blocks[-1][1] if len(blocks) % 2 else []
+    for treble, bass in pairs:
+        if len(treble) != len(bass):
+            raise GrandStaffError(
+                f"paired treble/bass blocks have {len(treble)} vs {len(bass)} measures; "
+                "cannot align systems"
+            )
+
+    treble_voices = {
+        int(_text(n, "voice") or 1)
+        for treble, _ in pairs for m in treble for n in _children(m, "note")
+    }
+    voice_offset = max(treble_voices, default=1)
+
+    note_order = ["chord", "pitch", "rest", "duration", "tie", "voice", "type",
+                  "dot", "accidental", "time-modification", "stem", "notehead",
+                  "staff", "beam", "notations", "lyric"]
+
+    def retarget(content, staff_no: int, offset: int) -> list:
+        """Deep-copy measure content onto a staff, renumbering voices."""
+        out = []
+        for elem in content:
+            elem = copy.deepcopy(elem)
+            name = _local(elem.tag)
+            if name == "note":
+                voice = _child(elem, "voice")
+                if voice is None:
+                    voice = make("voice")
+                    elem.insert(min(4, len(elem)), voice)
+                voice.text = str(int(voice.text or 1) + offset)
+                staff = _child(elem, "staff")
+                if staff is None:
+                    staff = make("staff")
+                    idx = next(
+                        (i for i, c in enumerate(elem)
+                         if note_order.index(_local(c.tag)) > note_order.index("staff")
+                         ) if _local(c.tag) in note_order else len(elem),
+                        len(elem),
+                    )
+                    elem.insert(idx, staff)
+                staff.text = str(staff_no)
+            elif name == "direction":
+                staff = _child(elem, "staff")
+                if staff is None:
+                    staff = make("staff")
+                    sound = _child(elem, "sound")
+                    elem.insert(list(elem).index(sound) if sound is not None else len(elem), staff)
+                staff.text = str(staff_no)
+            out.append(elem)
+        return out
+
+    def content_of(measure) -> list:
+        return [c for c in measure
+                if _local(c.tag) not in ("attributes", "print", "barline")]
+
+    def key_time(measure) -> dict[str, object]:
+        found = {}
+        for attrs in _children(measure, "attributes"):
+            for name in ("key", "time"):
+                elem = _child(attrs, name)
+                if elem is not None:
+                    found[name] = elem
+        return found
+
+    def clef_of(block) -> object:
+        for attrs in _children(block[0], "attributes"):
+            clef = _child(attrs, "clef")
+            if clef is not None:
+                return copy.deepcopy(clef)
+        raise GrandStaffError("staff block without a clef")  # unreachable: blocks start with one
+
+    merged: list = []
+    expected: list[dict[str, int]] = []  # per-measure voice sums after merging
+    for pair_index, (treble, bass) in enumerate(pairs):
+        for sys_index, (t_meas, b_meas) in enumerate(zip(treble, bass)):
+            t_sums, b_sums = _voice_durations(t_meas), _voice_durations(b_meas)
+            t_dur = max(t_sums.values(), default=0)
+            b_dur = max(b_sums.values(), default=0)
+            if t_dur != b_dur:
+                raise GrandStaffError(
+                    f"paired measures differ in duration ({t_dur} vs {b_dur} divisions); "
+                    "cannot align staves"
+                )
+            measure = make("measure", number=str(len(merged) + 1))
+            if t_meas.get("implicit") or b_meas.get("implicit"):
+                measure.set("implicit", "yes")
+            # system break marker sits on the bass block in concatenated output
+            print_elem = _child(b_meas, "print")
+            if print_elem is None:
+                print_elem = _child(t_meas, "print")
+            if print_elem is not None and merged:
+                measure.append(copy.deepcopy(print_elem))
+            t_kt, b_kt = key_time(t_meas), key_time(b_meas)
+            for name in ("key", "time"):
+                if name in t_kt and name in b_kt and (
+                    ET.tostring(t_kt[name]) != ET.tostring(b_kt[name])
+                ):
+                    raise GrandStaffError(f"paired measures disagree on {name} signature")
+            attrs = make("attributes")
+            if not merged:
+                if divisions is not None:
+                    attrs.append(make("divisions", divisions))
+                for name in ("key", "time"):
+                    src = t_kt.get(name)
+                    if src is None:
+                        src = b_kt.get(name)
+                    if src is not None:
+                        attrs.append(copy.deepcopy(src))
+                attrs.append(make("staves", "2"))
+                for number, block in ((1, treble), (2, bass)):
+                    clef = clef_of(block)
+                    clef.set("number", str(number))
+                    attrs.append(clef)
+            else:
+                for name in ("key", "time"):
+                    src = t_kt.get(name)
+                    if src is None:
+                        src = b_kt.get(name)
+                    if src is not None:
+                        attrs.append(copy.deepcopy(src))
+            if len(attrs):
+                measure.append(attrs)
+            for src in (t_meas, b_meas):
+                for barline in _children(src, "barline"):
+                    if barline.get("location") == "left":
+                        measure.append(copy.deepcopy(barline))
+                        break
+            measure.extend(retarget(content_of(t_meas), 1, 0))
+            cursor = _cursor_end(t_meas)
+            if cursor > 0:
+                backup = make("backup")
+                backup.append(make("duration", str(cursor)))
+                measure.append(backup)
+            measure.extend(retarget(content_of(b_meas), 2, voice_offset))
+            right = [bl for src in (t_meas, b_meas) for bl in _children(src, "barline")
+                     if bl.get("location") != "left"]
+            if right:
+                chosen = next((bl for bl in right if _child(bl, "repeat") is not None),
+                              right[-1])
+                measure.append(copy.deepcopy(chosen))
+            merged.append(measure)
+            sums = dict(t_sums)
+            sums.update({str(int(v) + voice_offset): d for v, d in b_sums.items()})
+            expected.append(sums)
+
+    for src in trailing:
+        measure = make("measure", number=str(len(merged) + 1))
+        if src.get("implicit"):
+            measure.set("implicit", "yes")
+        print_elem = _child(src, "print")
+        if print_elem is not None:
+            measure.append(copy.deepcopy(print_elem))
+        kt = key_time(src)
+        if kt:
+            attrs = make("attributes")
+            for name in ("key", "time"):
+                if name in kt:
+                    attrs.append(copy.deepcopy(kt[name]))
+            measure.append(attrs)
+        measure.extend(retarget(content_of(src), 1, 0))
+        for barline in _children(src, "barline"):
+            measure.append(copy.deepcopy(barline))
+        merged.append(measure)
+        expected.append(_voice_durations(src))
+
+    # validate before touching the file
+    notes_after = len([n for m in merged for n in _children(m, "note")])
+    if notes_after != notes_before:
+        raise GrandStaffError(f"note count changed ({notes_before} -> {notes_after}); aborting")
+    for measure, sums in zip(merged, expected):
+        if _voice_durations(measure) != sums:
+            raise GrandStaffError("voice durations changed during merge; aborting")
+
+    for old in measures:
+        part.remove(old)
+    part.extend(merged)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tree.write(tmp, encoding="utf-8", xml_declaration=True)
+    tmp.replace(path)
+    return {
+        "systems": len(pairs),
+        "measures": len(merged),
+        "trailing_measures": len(trailing),
+        "notes": notes_after,
+    }
+
+
+def apply_grand_staff(path: Path, quiet: bool) -> bool:
+    """Post-process one output file; warn and keep the original on mismatch."""
+    try:
+        stats = merge_grand_staff_file(path)
+    except Exception as exc:  # GrandStaffError, xml parse errors, ...
+        eprint(f"warning: --grand-staff not applied to {path.name}: {exc}")
+        eprint("  original (unmerged) file left untouched")
+        return False
+    if stats.get("already"):
+        if not quiet:
+            eprint("grand-staff: output is already a two-staff part; nothing to merge")
+        return True
+    if not quiet:
+        extra = (f", {stats['trailing_measures']} trailing measure(s) appended"
+                 if stats["trailing_measures"] else "")
+        eprint(f"grand-staff: merged {stats['systems']} system(s) into "
+               f"{stats['measures']} two-staff measures{extra}")
+    return True
+
+
 def run(args: argparse.Namespace) -> int:
     fmt = resolve_format(args)
     validate_pages_spec(args.pages)
+    if args.grand_staff and args.full_score:
+        raise CliError("--grand-staff and --full-score are alternative multi-staff modes; pick one")
     if args.full_score and len(args.inputs) > 1:
         raise CliError("--full-score is single-input only (upstream batch is single-part mode)")
     if args.combine and args.pages:
@@ -302,6 +666,11 @@ def run(args: argparse.Namespace) -> int:
         )
     validate_inputs(args.inputs)
 
+    if args.grand_staff and fmt == "mscz":
+        raise CliError(
+            "--grand-staff post-processes musicxml; use --format musicxml "
+            "(musescore opens it and can save .mscz from there)"
+        )
     musescore = resolve_musescore(args) if fmt == "mscz" else None
     if fmt == "mscz" and musescore is None:
         raise CliError(
@@ -329,6 +698,8 @@ def run(args: argparse.Namespace) -> int:
         out.parent.mkdir(parents=True, exist_ok=True)
         result = pipe.convert(args.inputs[0], out, pages_spec=args.pages, options=options)
         print(result)
+        if args.grand_staff and not apply_grand_staff(Path(result), args.quiet):
+            return 1
         return 0
 
     if args.combine:
@@ -358,18 +729,27 @@ def run(args: argparse.Namespace) -> int:
             item_callback=_item_callback(args.quiet),
         )
 
+    merge_failures = 0
     for item in result.items:
         if item.status == "done" and item.output is not None:
             print(item.output)
+            if args.grand_staff and not args.combine and not apply_grand_staff(
+                Path(item.output), args.quiet
+            ):
+                merge_failures += 1
         else:
             detail = item.error.user_message if item.error else item.status
             eprint(f"failed: {item.source}: {detail}")
     if result.combined_output is not None and not result.failed:
         print(result.combined_output)
+        if args.grand_staff and not apply_grand_staff(
+            Path(result.combined_output), args.quiet
+        ):
+            merge_failures += 1
     done, total = len(result.succeeded), result.total
     if not args.quiet:
         eprint(f"batch: {done}/{total} converted")
-    return 0 if done == total else 1
+    return 0 if done == total and not merge_failures else 1
 
 
 def _item_callback(quiet: bool):
@@ -393,7 +773,10 @@ def _batch_with_pages(pipe, args: argparse.Namespace, fmt: str, options) -> int:
     for source in args.inputs:
         out = out_dir / f"{source.stem}.{fmt}"
         try:
-            print(pipe.convert(source, out, pages_spec=args.pages, options=options))
+            result = pipe.convert(source, out, pages_spec=args.pages, options=options)
+            print(result)
+            if args.grand_staff and not apply_grand_staff(Path(result), args.quiet):
+                failures += 1
         except ConversionError as exc:
             failures += 1
             eprint(f"failed: {source}: {exc.user_message}")
