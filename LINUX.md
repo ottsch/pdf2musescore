@@ -70,3 +70,11 @@ execs the flatpak.
   slower at the 400 dpi default. Expect better on a real machine.
 - Tested against v0.7.3 (commit 4f1ab24): Bach cello suite fixture,
   page 1, 200 dpi, transpose +2, bass clef → valid MusicXML.
+
+## Privacy note
+
+ONNX Runtime (Microsoft), which homr runs on, ships usage telemetry to
+`mobile.events.data.microsoft.com` in some builds. The wrapper calls
+`onnxruntime.disable_telemetry_events()` before importing the pipeline, so
+conversion stays local. The only network traffic is the first-run model
+download.

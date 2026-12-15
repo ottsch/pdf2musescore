@@ -24,12 +24,25 @@ import shutil
 import sys
 from pathlib import Path
 
-WRAPPER_VERSION = "1.0.0"
+WRAPPER_VERSION = "1.0.1"
 SUPPORTED_INPUT_EXTS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 FORMATS = ("musicxml", "mscz")
 # linux musescore binary names upstream's auto-detection doesn't know about
 MUSESCORE_CANDIDATES = ("mscore", "musescore", "musescore4", "MuseScore4", "mscore4")
 _PAGE_SPEC_RE = re.compile(r"^\s*(all|\d+(\s*-\s*\d+)?(\s*,\s*\d+(\s*-\s*\d+)?)*)\s*$", re.IGNORECASE)
+
+
+def disable_onnx_telemetry() -> None:
+    """onnxruntime (microsoft) ships usage telemetry to
+    mobile.events.data.microsoft.com in some builds. conversion is local;
+    opt out before anything imports the pipeline. best-effort: older
+    onnxruntime without the toggle just proceeds."""
+    try:
+        import onnxruntime
+
+        onnxruntime.disable_telemetry_events()
+    except Exception:
+        pass
 
 
 def eprint(*args: object) -> None:
@@ -387,6 +400,7 @@ def _batch_with_pages(pipe, args: argparse.Namespace, fmt: str, options) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    disable_onnx_telemetry()
     args = build_parser().parse_args(argv)
     if args.version:
         print(f"pdf2mscz {WRAPPER_VERSION} (pdf2musescore {upstream_version()})")
